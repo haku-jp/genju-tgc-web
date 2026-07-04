@@ -7,6 +7,15 @@ coverage/
 # Playwright investigation screenshots (scratch)
 investigate-shots/
 
+# Playwright test runner output (traces, screenshots, HTML report)
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Vite dynamic-import config transpile artifacts
+*.timestamp-*.mjs
+
 # OS / editor noise
 .DS_Store
 Thumbs.db
