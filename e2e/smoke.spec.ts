@@ -126,7 +126,11 @@ async function startBattle(page: Page): Promise<void> {
 /** Clicks End Turn and waits for the full player -> enemy -> player cycle to
  * complete (turnNumber advances by 2 in core), or for the match to end.
  * No fixed sleeps: a click swallowed by a disabled button would time out here
- * and fail loudly instead of silently desyncing the test from the game. */
+ * and fail loudly instead of silently desyncing the test from the game.
+ * Since Phase G / G1 the enemy turn runs the AI's chooseNextCommand loop
+ * (up to 20 commands, each ~350ms apart plus its own view animation), so a
+ * single End Turn can legitimately take several seconds — generous timeout,
+ * not a knob that masks a real hang. */
 async function endTurn(page: Page): Promise<void> {
   const before = await snapshot(page);
   expect(before, "battle state hook must be present before ending a turn").not.toBeNull();
@@ -145,7 +149,7 @@ async function endTurn(page: Page): Promise<void> {
       return backOnPlayerTurn || matchOver;
     },
     before!.turnNumber,
-    { timeout: 15_000 },
+    { timeout: 60_000 },
   );
 }
 
