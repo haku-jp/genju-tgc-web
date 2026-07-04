@@ -161,6 +161,10 @@ export class BattleScene extends Phaser.Scene {
     this.boardView.render(state);
     this.handView.render(state);
     this.hud.render(state);
+    // E2E test hook (read-only): exposes the freshly rendered battle state so
+    // Playwright (e2e/smoke.spec.ts) can assert real game state instead of
+    // guessing from canvas pixels. Nothing in the app reads this back.
+    (window as unknown as { __genjuTest?: { state: BattleState } }).__genjuTest = { state };
   }
 
   private clearSelection(): void {

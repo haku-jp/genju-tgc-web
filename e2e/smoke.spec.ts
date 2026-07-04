@@ -5,6 +5,9 @@ import { test, expect, type Page } from "@playwright/test";
 // page.mouse input (move/down/up/click), never locator.click() on the canvas.
 // React screens (title/lobby/quest/collection/deck) are ordinary DOM, so text
 // locators work there.
+//
+// Game-state assertions read the read-only hook `window.__genjuTest.state`
+// published by BattleScene.render() — real core state, not pixel guessing.
 
 const END_TURN_BUTTON = { x: 1200, y: 562 };
 const HAND_CARD_Y = 680;
@@ -15,6 +18,20 @@ const SUMMON_CELLS = [
 ];
 const RESULT_LOBBY_BUTTON = { x: 640, y: 480 };
 const MAX_END_TURNS_TO_LOSS = 25;
+/** End Turns allowed while waiting for an affordable card (mana ramps +1/turn,
+ * cheapest cards cost 1-2, so this is generous, not a tuning knob). */
+const MAX_RAMP_TURNS = 8;
+
+/** Serializable projection of BattleState read from the page. */
+interface TestSnapshot {
+  currentTurn: "player" | "enemy";
+  turnNumber: number;
+  playerMana: number;
+  playerLife: number;
+  enemyLife: number;
+  playerHandCosts: number[];
+  playerUnitCount: number;
+}
 
 /** Collects console "error" messages and uncaught page errors. Any entry here
  * fails the smoke test — these screens must be error-clean, not just visually
@@ -32,22 +49,74 @@ function collectErrors(page: Page): string[] {
   return errors;
 }
 
+/** Reads the battle-state snapshot from the test hook, or null before the
+ * battle scene has rendered. */
+async function snapshot(page: Page): Promise<TestSnapshot | null> {
+  return page.evaluate(() => {
+    const hook = (window as unknown as { __genjuTest?: { state?: unknown } }).__genjuTest;
+    const state = hook?.state as
+      | {
+          currentTurn: "player" | "enemy";
+          turnNumber: number;
+          playerMana: number;
+          playerLife: number;
+          enemyLife: number;
+          playerHand: { definition: { manaCost: number } }[];
+          units: { owner: string }[];
+        }
+      | undefined;
+    if (!state) {
+      return null;
+    }
+    return {
+      currentTurn: state.currentTurn,
+      turnNumber: state.turnNumber,
+      playerMana: state.playerMana,
+      playerLife: state.playerLife,
+      enemyLife: state.enemyLife,
+      playerHandCosts: state.playerHand.map((card) => card.definition.manaCost),
+      playerUnitCount: state.units.filter((unit) => unit.owner === "player").length,
+    };
+  });
+}
+
 async function startBattle(page: Page): Promise<void> {
   await page.getByText("はじめる", { exact: true }).click();
   await page.getByText("対戦", { exact: true }).click();
-  // Battle screen mounts a Phaser canvas directly; wait for it to exist and
-  // paint before sending real mouse input.
   await expect(page.locator("canvas")).toBeVisible();
-  await page.waitForTimeout(800);
+  // BattleScene.render() publishes the hook on its first render; waiting for
+  // it guarantees the scene is live before any mouse input.
+  await page.waitForFunction(
+    () => Boolean((window as unknown as { __genjuTest?: { state?: unknown } }).__genjuTest?.state),
+    undefined,
+    { timeout: 15_000 },
+  );
 }
 
-async function clickCanvasPoint(page: Page, point: { x: number; y: number }): Promise<void> {
-  await page.mouse.click(point.x, point.y);
-}
-
+/** Clicks End Turn and waits for the full player -> enemy -> player cycle to
+ * complete (turnNumber advances by 2 in core), or for the match to end.
+ * No fixed sleeps: a click swallowed by a disabled button would time out here
+ * and fail loudly instead of silently desyncing the test from the game. */
 async function endTurn(page: Page): Promise<void> {
-  await clickCanvasPoint(page, END_TURN_BUTTON);
-  await page.waitForTimeout(1200); // let the dummy enemy turn play out
+  const before = await snapshot(page);
+  expect(before, "battle state hook must be present before ending a turn").not.toBeNull();
+  await page.mouse.click(END_TURN_BUTTON.x, END_TURN_BUTTON.y);
+  await page.waitForFunction(
+    (prevTurnNumber) => {
+      const hook = (window as unknown as { __genjuTest?: { state?: unknown } }).__genjuTest;
+      const state = hook?.state as
+        | { currentTurn: string; turnNumber: number; playerLife: number; enemyLife: number }
+        | undefined;
+      if (!state) {
+        return false;
+      }
+      const backOnPlayerTurn = state.currentTurn === "player" && state.turnNumber >= prevTurnNumber + 2;
+      const matchOver = state.playerLife <= 0 || state.enemyLife <= 0;
+      return backOnPlayerTurn || matchOver;
+    },
+    before!.turnNumber,
+    { timeout: 15_000 },
+  );
 }
 
 test.describe("smoke", () => {
@@ -81,11 +150,19 @@ test.describe("smoke", () => {
     await page.goto("/");
     await startBattle(page);
 
-    // Board rendered: the HUD's End Turn button area should be interactive
-    // (canvas present + no crash). Two End Turn cycles exercise the dummy
-    // enemy turn loop end-to-end.
+    const initial = await snapshot(page);
+    expect(initial?.currentTurn).toBe("player");
+    expect(initial?.turnNumber).toBe(1);
+
     await endTurn(page);
     await endTurn(page);
+
+    const after = await snapshot(page);
+    // Two full cycles: turnNumber 1 -> 5, back on the player's turn, and the
+    // mana ramp ticked (+1 max per own turn, refilled).
+    expect(after?.currentTurn).toBe("player");
+    expect(after?.turnNumber).toBe(5);
+    expect(after?.playerMana).toBeGreaterThan(initial!.playerMana);
 
     expect(errors, `console/page errors: ${errors.join("\n")}`).toEqual([]);
   });
@@ -95,35 +172,51 @@ test.describe("smoke", () => {
     await page.goto("/");
     await startBattle(page);
 
-    // Battle opens with 1 mana; ramp up over a few End Turns so at least one
-    // hand card becomes affordable, then try dragging from several hand-card
-    // x-positions onto known-legal summon cells until one succeeds.
-    await endTurn(page);
-    await endTurn(page);
-    await endTurn(page);
+    // Ramp until at least one hand card is affordable — verified against the
+    // real hand/mana, not a blind fixed number of End Turns.
+    for (let i = 0; i < MAX_RAMP_TURNS; i++) {
+      const s = await snapshot(page);
+      if (s && s.playerHandCosts.some((cost) => cost <= s.playerMana)) {
+        break;
+      }
+      await endTurn(page);
+    }
+    const before = await snapshot(page);
+    expect(before, "battle state hook must be present").not.toBeNull();
+    expect(
+      before!.playerHandCosts.some((cost) => cost <= before!.playerMana),
+      `expected an affordable card after ramping (hand costs: ${before!.playerHandCosts.join(",")}, mana: ${before!.playerMana})`,
+    ).toBe(true);
 
-    // Phaser draws to a <canvas>; there is no DOM/state hook to inspect
-    // command results, so success is detected by diffing a screenshot clip
-    // around the summon cell before/after each drag. A successful summon
-    // paints a new unit token there, which changes the encoded PNG bytes; a
-    // rejected drop (card springs back to hand) leaves the board pixels
-    // untouched.
-    const clip = { x: SUMMON_CELLS[0].x - 40, y: SUMMON_CELLS[0].y - 40, width: 200, height: 100 };
-    const before = await page.screenshot({ clip });
-
+    // The hand fan's exact card positions vary with hand size, so try several
+    // known hand x-positions onto known-legal summon cells; success is
+    // asserted on real state (a new player unit + mana spent), detected via a
+    // bounded waitForFunction per attempt (render lags the drop animation).
     let summoned = false;
     for (const cardX of HAND_CARD_XS) {
       for (const cell of SUMMON_CELLS) {
         await page.mouse.move(cardX, HAND_CARD_Y);
         await page.mouse.down();
-        await page.waitForTimeout(60);
         await page.mouse.move(cell.x, cell.y, { steps: 10 });
-        await page.waitForTimeout(120);
         await page.mouse.up();
-        await page.waitForTimeout(400);
 
-        const after = await page.screenshot({ clip });
-        if (!before.equals(after)) {
+        const succeeded = await page
+          .waitForFunction(
+            (prevUnitCount) => {
+              const hook = (window as unknown as { __genjuTest?: { state?: unknown } }).__genjuTest;
+              const state = hook?.state as { units: { owner: string }[] } | undefined;
+              if (!state) {
+                return false;
+              }
+              return state.units.filter((unit) => unit.owner === "player").length > prevUnitCount;
+            },
+            before!.playerUnitCount,
+            { timeout: 2_000 },
+          )
+          .then(() => true)
+          .catch(() => false);
+
+        if (succeeded) {
           summoned = true;
           break;
         }
@@ -134,6 +227,10 @@ test.describe("smoke", () => {
     }
 
     expect(summoned, "expected at least one drag to summon a unit onto the board").toBe(true);
+    const after = await snapshot(page);
+    expect(after!.playerUnitCount).toBe(before!.playerUnitCount + 1);
+    expect(after!.playerMana).toBeLessThan(before!.playerMana);
+
     expect(errors, `console/page errors: ${errors.join("\n")}`).toEqual([]);
   });
 
@@ -142,26 +239,24 @@ test.describe("smoke", () => {
     await page.goto("/");
     await startBattle(page);
 
-    // The result screen ("勝利"/"敗北" + "ロビーへ" button) is drawn on the
-    // Phaser canvas, not the DOM, so it cannot be detected with a text
-    // locator. Instead, after each End Turn we click where the "ロビーへ"
-    // button sits on ResultScene; during an ongoing battle that point is
-    // either empty board or does nothing, so this is a harmless no-op until
-    // the match actually ends and ResultScene mounts the real button.
-    let reachedLobby = false;
+    // Idle to defeat: the enemy attacks the player HQ every turn; just keep
+    // ending turns until core reports the loss.
+    let defeated = false;
     for (let i = 0; i < MAX_END_TURNS_TO_LOSS; i++) {
       await endTurn(page);
-      await clickCanvasPoint(page, RESULT_LOBBY_BUTTON);
-      reachedLobby = await page
-        .getByText("幻獣保護調査ギルド")
-        .isVisible()
-        .catch(() => false);
-      if (reachedLobby) {
+      const s = await snapshot(page);
+      if (s && s.playerLife <= 0) {
+        defeated = true;
         break;
       }
     }
+    expect(defeated, "expected the idle player to be defeated within the turn budget").toBe(true);
 
-    expect(reachedLobby, "expected the match to end in defeat and the lobby button to return to the lobby").toBe(true);
+    // ResultScene (Phaser canvas, not DOM) mounts on the same tick the loss
+    // is rendered; give it a beat to lay out, then click its "ロビーへ"
+    // button by coordinate and verify the React lobby comes back.
+    await page.waitForTimeout(600);
+    await page.mouse.click(RESULT_LOBBY_BUTTON.x, RESULT_LOBBY_BUTTON.y);
     await expect(page.getByText("幻獣保護調査ギルド")).toBeVisible();
 
     expect(errors, `console/page errors: ${errors.join("\n")}`).toEqual([]);
