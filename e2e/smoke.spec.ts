@@ -9,9 +9,8 @@ import { test, expect, type Page } from "@playwright/test";
 // Game-state assertions read the read-only hook `window.__genjuTest.state`
 // published by BattleScene.render() — real core state, not pixel guessing.
 
+const VIEWPORT = { width: 1280, height: 800 };
 const END_TURN_BUTTON = { x: 1200, y: 562 };
-const HAND_CARD_Y = 680;
-const HAND_CARD_XS = [540, 580, 620, 660, 700, 740];
 const SUMMON_CELLS = [
   { x: 560, y: 410 },
   { x: 599, y: 410 },
@@ -31,6 +30,37 @@ interface TestSnapshot {
   enemyLife: number;
   playerHandCosts: number[];
   playerUnitCount: number;
+}
+
+/** Computes a grab point for each hand card, mirroring HandView.ts's fan
+ * layout (FAN_MAX_ANGLE_DEG=14, card ratio 5:7, width clamp(width*0.085, 76,
+ * 132), tray fraction 0.26, radius = tray*1.9, pivotY = height - 8 + radius -
+ * cardHeight). The point is offset to the card's local right by 0.3*width:
+ * fanned cards overlap (~48px spacing vs ~54px half-width) and CardView
+ * claims the pointer in hand-index registration order, so a card's CENTER is
+ * inside its left neighbor's bounds and the neighbor wins the grab. The
+ * offset point is inside card i but outside card i-1, so the intended index
+ * is grabbed deterministically. */
+function handCardGrabPoints(count: number): { x: number; y: number }[] {
+  const cardWidth = Math.min(Math.max(VIEWPORT.width * 0.085, 76), 132);
+  const cardHeight = cardWidth * (7 / 5);
+  const trayHeight = VIEWPORT.height * 0.26;
+  const radius = trayHeight * 1.9;
+  const pivotX = VIEWPORT.width / 2;
+  const pivotY = VIEWPORT.height - 8 + radius - cardHeight;
+  const maxAngle = count > 1 ? 14 : 0;
+  const grabOffset = cardWidth * 0.3;
+  return Array.from({ length: count }, (_, index) => {
+    const t = count === 1 ? 0 : (index / (count - 1)) * 2 - 1;
+    const angleRad = (t * maxAngle * Math.PI) / 180;
+    const centerX = pivotX + radius * Math.sin(angleRad);
+    const centerY = pivotY - radius * Math.cos(angleRad);
+    // Local (+0.3w, 0) transformed by the card's rotation into screen space.
+    return {
+      x: centerX + grabOffset * Math.cos(angleRad),
+      y: centerY + grabOffset * Math.sin(angleRad),
+    };
+  });
 }
 
 /** Collects console "error" messages and uncaught page errors. Any entry here
@@ -188,14 +218,20 @@ test.describe("smoke", () => {
       `expected an affordable card after ramping (hand costs: ${before!.playerHandCosts.join(",")}, mana: ${before!.playerMana})`,
     ).toBe(true);
 
-    // The hand fan's exact card positions vary with hand size, so try several
-    // known hand x-positions onto known-legal summon cells; success is
-    // asserted on real state (a new player unit + mana spent), detected via a
-    // bounded waitForFunction per attempt (render lags the drop animation).
+    // Grab points are computed from the real hand size via the HandView fan
+    // formula, so each drag targets a specific card instead of a guessed x.
+    // Affordable cards are tried first; the rest stay as fallback. Success is
+    // asserted on real state (a new player unit); a failed drop never
+    // re-renders, so its wait always times out — keep it short.
+    const grabPoints = handCardGrabPoints(before!.playerHandCosts.length);
+    const ordered = grabPoints
+      .map((point, index) => ({ point, affordable: before!.playerHandCosts[index] <= before!.playerMana }))
+      .sort((a, b) => Number(b.affordable) - Number(a.affordable));
+
     let summoned = false;
-    for (const cardX of HAND_CARD_XS) {
+    for (const { point } of ordered) {
       for (const cell of SUMMON_CELLS) {
-        await page.mouse.move(cardX, HAND_CARD_Y);
+        await page.mouse.move(point.x, point.y);
         await page.mouse.down();
         await page.mouse.move(cell.x, cell.y, { steps: 10 });
         await page.mouse.up();
@@ -211,7 +247,7 @@ test.describe("smoke", () => {
               return state.units.filter((unit) => unit.owner === "player").length > prevUnitCount;
             },
             before!.playerUnitCount,
-            { timeout: 2_000 },
+            { timeout: 1_500 },
           )
           .then(() => true)
           .catch(() => false);

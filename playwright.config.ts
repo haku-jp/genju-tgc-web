@@ -15,7 +15,10 @@ const BASE_URL = `http://localhost:${PORT}`;
 
 export default defineConfig({
   testDir: "./e2e",
-  timeout: 60_000,
+  // All in-test waits are condition-based (waitForFunction on real game
+  // state), so this is headroom for slow CI runners (measured ~2.4x slower
+  // than local), not a knob that masks failures.
+  timeout: 120_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
   workers: 1,
