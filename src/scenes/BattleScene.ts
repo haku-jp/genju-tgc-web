@@ -12,12 +12,16 @@ import { CardView } from "../view/CardView";
 import { CardZoomOverlay } from "../view/CardZoomOverlay";
 import { Hud } from "../view/Hud";
 import { COLOR } from "../view/theme";
+import { chooseNextCommand } from "../ai/enemyAi";
 
 function samePosition(a: BoardPosition, b: BoardPosition): boolean {
   return a.row === b.row && a.col === b.col;
 }
 
-const ENEMY_TURN_DELAY_MS = 600;
+const ENEMY_COMMAND_DELAY_MS = 350;
+/** Safety valve against an infinite loop if the AI or core ever disagree
+ * about legality; a real enemy turn needs far fewer commands than this. */
+const MAX_ENEMY_COMMANDS_PER_TURN = 20;
 const COMMANDER_ASSETS = new Map<string, string>([
   ["player-commander", `${import.meta.env.BASE_URL}generals/player-commander.png`],
   ["enemy-commander", `${import.meta.env.BASE_URL}generals/enemy-commander.png`],
@@ -293,24 +297,95 @@ export class BattleScene extends Phaser.Scene {
     this.runEnemyTurn();
   }
 
-  /** Dummy enemy turn (plan: "対戦相手はまず固定/ランダム1手のダミーでよい"):
-   * the first enemy unit that still can attacks the player HQ directly, then
-   * the turn passes back. */
-  private runEnemyTurn(): void {
-    this.time.delayedCall(ENEMY_TURN_DELAY_MS, () => {
+  /** Enemy AI v1 (Phase G / G1): greedy single-move chooser. Repeatedly asks
+   * `chooseNextCommand` for the next command, executes it through the same
+   * controller.try* calls + view animations the player's actions use, waits
+   * `ENEMY_COMMAND_DELAY_MS` between commands, and ends the turn once the AI
+   * returns null (or the per-turn command budget is exhausted). */
+  private runEnemyTurn(commandCount = 0): void {
+    this.time.delayedCall(ENEMY_COMMAND_DELAY_MS, () => {
       const state = this.controller.getState();
-      const attacker = state.units.find((u) => u.owner === "enemy" && !u.hasAttackedThisTurn);
-      if (attacker) {
-        this.controller.tryAttackHeadquarters(attacker.unitId);
+      const command = commandCount < MAX_ENEMY_COMMANDS_PER_TURN ? chooseNextCommand(state) : null;
+
+      if (!command) {
+        this.controller.endTurn();
         this.render();
+        this.checkGameOver();
+        return;
+      }
+
+      this.executeEnemyCommand(command, () => {
         if (this.checkGameOver()) {
           return;
         }
-      }
-      this.controller.endTurn();
-      this.render();
-      this.checkGameOver();
+        this.runEnemyTurn(commandCount + 1);
+      });
     });
+  }
+
+  /** Executes one AI command via the controller, plays the matching view
+   * animation, and calls `onDone` once the board has settled and re-rendered.
+   * A failed command (should not happen: the AI only proposes commands core
+   * itself reports as legal) still calls `onDone` so the turn loop can't hang. */
+  private executeEnemyCommand(command: ReturnType<typeof chooseNextCommand>, onDone: () => void): void {
+    if (!command) {
+      onDone();
+      return;
+    }
+    const state = this.controller.getState();
+
+    switch (command.type) {
+      case "attack": {
+        const result = this.controller.tryAttack(command.attackerId, command.targetId);
+        if (!result.ok) {
+          onDone();
+          return;
+        }
+        this.boardView.animateAttack(command.attackerId, command.targetId, result.actions, () => {
+          this.render();
+          onDone();
+        });
+        return;
+      }
+      case "attackHq": {
+        this.controller.tryAttackHeadquarters(command.attackerId);
+        this.render();
+        onDone();
+        return;
+      }
+      case "summon": {
+        const result = this.controller.trySummon(command.handIndex, command.target);
+        if (!result.ok) {
+          onDone();
+          return;
+        }
+        this.render();
+        const summonAction = result.actions.find((a) => a.type === "summon");
+        if (summonAction?.unitId) {
+          this.boardView.playSpawnPop(summonAction.unitId);
+        }
+        onDone();
+        return;
+      }
+      case "move": {
+        const unit = state.units.find((u) => u.unitId === command.unitId);
+        if (!unit) {
+          onDone();
+          return;
+        }
+        const from = unit.position;
+        const result = this.controller.tryMove(command.unitId, command.target);
+        if (!result.ok) {
+          onDone();
+          return;
+        }
+        this.boardView.animateMove(command.unitId, from, command.target, () => {
+          this.render();
+          onDone();
+        });
+        return;
+      }
+    }
   }
 
   /** Returns true (and transitions to ResultScene) if the match has ended. */

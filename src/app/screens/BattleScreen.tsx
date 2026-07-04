@@ -15,6 +15,10 @@ export function BattleScreen() {
     [activeDeckId, decks],
   );
   const playerDeck = useMemo(() => (activeDeck ? deckToCoreDefs(activeDeck) : []), [activeDeck]);
+  // G1: the enemy fields the same starter deck as the player (via
+  // deckToCoreDefs), giving both sides a fair 5-card-hand-plus-library start
+  // instead of the old factory fixed two-unit placement.
+  const enemyDeck = playerDeck;
 
   useEffect(() => {
     if (!ref.current) {
@@ -22,10 +26,10 @@ export function BattleScreen() {
     }
     const onExitToLobby = () => setScreen("lobby");
     const game = playerDeck.length > 0
-      ? createGame(ref.current, { playerDeck, onExitToLobby })
+      ? createGame(ref.current, { playerDeck, enemyDeck, onExitToLobby })
       : createGame(ref.current, { onExitToLobby });
     return () => game.destroy(true);
-  }, [playerDeck, setScreen]);
+  }, [playerDeck, enemyDeck, setScreen]);
 
   return (
     <>
