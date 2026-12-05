@@ -1,14 +1,8 @@
-// Renders the 6x6 board, units, and (from T8) legal-cell highlights from
-// BattleState. render() rebuilds tiles/units; highlights live in a separate
-// container so a drag/selection pulse survives independent of render().
-//
-// T9 adds unit tap-to-select, tap-to-move/attack on highlighted cells, and
-// the juice for those actions (move slide, attack lunge + hitstop + damage
-// popups + screen shake, death fade) per Docs/BATTLE_INTERACTION_SPEC.md.
-// Animation is purely visual here: the controller/core has already decided
-// success and the resulting state before any of this plays.
+// Renders the 6x6 board, units, and legal-cell highlights from BattleState.
+// Positions and timings come from computeBattleLayout() and battleTuning.ts.
 
 import Phaser from "phaser";
+import { ANIM_TIMING } from "../config/battleTuning";
 import {
   BattleState,
   BOARD_COLS,
@@ -19,6 +13,7 @@ import {
   isInsideBoard,
 } from "../core/state";
 import { BattleAction } from "../core/result";
+import { computeBattleLayout } from "./layout";
 import { COLOR, FONT_FAMILY, LAYOUT, TEXT_COLOR } from "./theme";
 
 export interface BoardLayout {
@@ -28,19 +23,10 @@ export interface BoardLayout {
 }
 
 export interface BoardViewCallbacks {
-  /** Tap on an empty cell (or a cell with no interactive unit on top). */
+  canInteract?(): boolean;
   onCellTap(pos: BoardPosition): void;
-  /** Tap on a unit's token (own or enemy). */
   onUnitTap(unitId: string, owner: Owner, pos: BoardPosition): void;
 }
-
-const MOVE_MS_PER_CELL = 180;
-const LUNGE_MS = 120;
-const HITSTOP_MS = 60;
-const DEATH_FADE_MS = 200;
-const SHAKE_NORMAL_PX = 3;
-const DAMAGE_POP_RISE_PX = 18;
-const DAMAGE_POP_MS = 500;
 
 export class BoardView {
   private readonly scene: Phaser.Scene;
@@ -57,7 +43,6 @@ export class BoardView {
     this.highlightContainer = scene.add.container(0, 0);
   }
 
-  /** Current layout, so later interaction tasks can map pixels <-> cells. */
   getLayout(): BoardLayout {
     return this.layout;
   }
@@ -70,7 +55,6 @@ export class BoardView {
     };
   }
 
-  /** World point -> board cell, or null if outside the board. */
   cellAt(screenX: number, screenY: number): BoardPosition | null {
     const { originX, originY, tileSize } = this.layout;
     if (tileSize <= 0) {
@@ -82,14 +66,12 @@ export class BoardView {
     return isInsideBoard(pos) ? pos : null;
   }
 
-  /** Pulsing glow over the given cells (style guide: 0.4s period). Drag-to-summon (T8) entry point. */
   highlightCells(cells: BoardPosition[], color: number): void {
     this.clearHighlights();
     this.addHighlightGroup(cells, color);
     this.startHighlightPulse();
   }
 
-  /** Adds a filled glow group without clearing existing groups (T9: move+attack shown together). */
   addHighlightGroup(cells: BoardPosition[], color: number): void {
     const { tileSize } = this.layout;
     for (const cell of cells) {
@@ -101,7 +83,6 @@ export class BoardView {
     }
   }
 
-  /** Stroke-only ring marking the currently selected unit's cell. */
   drawSelectionRing(pos: BoardPosition): void {
     const { tileSize } = this.layout;
     const center = this.cellCenter(pos);
@@ -122,7 +103,6 @@ export class BoardView {
     });
   }
 
-  /** Selection display: white ring on the unit + blue move cells + red attack cells. */
   showSelection(unitPos: BoardPosition, moveCells: BoardPosition[], attackCells: BoardPosition[]): void {
     this.clearHighlights();
     this.drawSelectionRing(unitPos);
@@ -137,82 +117,122 @@ export class BoardView {
     this.highlightContainer.setAlpha(1);
   }
 
-  /** Pop a just-spawned unit's token in (style guide EASE_POP: 1.15 -> 1.0 / 0.15s). */
-  playSpawnPop(unitId: string): void {
-    const unitContainer = this.container.getByName(unitId);
-    if (!unitContainer) {
-      return;
-    }
-    (unitContainer as Phaser.GameObjects.Container).setScale(1.15);
-    this.scene.tweens.add({
-      targets: unitContainer,
-      scale: 1,
-      duration: 150,
-      ease: "Back.easeOut",
+  playSpawnPopAsync(unitId: string): Promise<void> {
+    return new Promise((resolve) => {
+      const unitContainer = this.container.getByName(unitId) as Phaser.GameObjects.Container | null;
+      if (!unitContainer) {
+        resolve();
+        return;
+      }
+      unitContainer.setScale(1.15);
+      this.scene.tweens.add({
+        targets: unitContainer,
+        scale: 1,
+        duration: ANIM_TIMING.spawnPopMs,
+        ease: "Back.easeOut",
+        onComplete: () => resolve(),
+      });
     });
   }
 
-  /**
-   * Slides the unit's existing token from its current displayed position to
-   * `to` (spec: 0.18s per cell, easeOutQuad), then calls onComplete so the
-   * caller can re-render the now-authoritative state.
-   */
-  animateMove(unitId: string, from: BoardPosition, to: BoardPosition, onComplete: () => void): void {
-    const unitContainer = this.container.getByName(unitId) as Phaser.GameObjects.Container | null;
-    if (!unitContainer) {
-      onComplete();
-      return;
-    }
-    const dest = this.cellCenter(to);
-    const distance = Math.max(1, Math.abs(from.row - to.row) + Math.abs(from.col - to.col));
-    this.scene.tweens.add({
-      targets: unitContainer,
-      x: dest.x,
-      y: dest.y,
-      duration: MOVE_MS_PER_CELL * distance,
-      ease: "Quad.easeOut",
-      onComplete,
+  animateMoveAsync(unitId: string, from: BoardPosition, to: BoardPosition): Promise<void> {
+    return new Promise((resolve) => {
+      const unitContainer = this.container.getByName(unitId) as Phaser.GameObjects.Container | null;
+      if (!unitContainer) {
+        resolve();
+        return;
+      }
+      const dest = this.cellCenter(to);
+      const distance = Math.max(1, Math.abs(from.row - to.row) + Math.abs(from.col - to.col));
+      this.scene.tweens.add({
+        targets: unitContainer,
+        x: dest.x,
+        y: dest.y,
+        duration: ANIM_TIMING.moveMsPerCell * distance,
+        ease: "Quad.easeOut",
+        onComplete: () => resolve(),
+      });
     });
   }
 
-  /**
-   * Plays the attack lunge + hitstop + damage popups + shake + death fade
-   * sequence, then calls onComplete so the caller can re-render the
-   * authoritative (already-mutated) state.
-   */
-  animateAttack(attackerId: string, targetId: string, actions: BattleAction[], onComplete: () => void): void {
-    const attackerContainer = this.container.getByName(attackerId) as Phaser.GameObjects.Container | null;
-    const targetContainer = this.container.getByName(targetId) as Phaser.GameObjects.Container | null;
-    if (!attackerContainer || !targetContainer) {
-      onComplete();
-      return;
-    }
+  animateAttackAsync(attackerId: string, targetId: string, actions: BattleAction[]): Promise<void> {
+    return new Promise((resolve) => {
+      const attackerContainer = this.container.getByName(attackerId) as Phaser.GameObjects.Container | null;
+      const targetContainer = this.container.getByName(targetId) as Phaser.GameObjects.Container | null;
+      if (!attackerContainer || !targetContainer) {
+        resolve();
+        return;
+      }
 
-    const originX = attackerContainer.x;
-    const originY = attackerContainer.y;
-    const lungeX = originX + (targetContainer.x - originX) * 0.35;
-    const lungeY = originY + (targetContainer.y - originY) * 0.35;
+      const originX = attackerContainer.x;
+      const originY = attackerContainer.y;
+      const lungeX = originX + (targetContainer.x - originX) * 0.35;
+      const lungeY = originY + (targetContainer.y - originY) * 0.35;
 
-    this.scene.tweens.add({
-      targets: attackerContainer,
-      x: lungeX,
-      y: lungeY,
-      duration: LUNGE_MS,
-      ease: "Quad.easeOut",
-      onComplete: () => {
-        this.scene.tweens.add({
-          targets: attackerContainer,
-          x: originX,
-          y: originY,
-          duration: LUNGE_MS,
-          ease: "Quad.easeOut",
-        });
-        this.scene.time.delayedCall(HITSTOP_MS, () => {
-          this.spawnDamagePopups(actions);
-          this.shake(SHAKE_NORMAL_PX);
-          this.fadeDeadUnits(actions, onComplete);
-        });
-      },
+      this.scene.tweens.add({
+        targets: attackerContainer,
+        x: lungeX,
+        y: lungeY,
+        duration: ANIM_TIMING.lungeMs,
+        ease: "Quad.easeOut",
+        onComplete: () => {
+          this.scene.tweens.add({
+            targets: attackerContainer,
+            x: originX,
+            y: originY,
+            duration: ANIM_TIMING.lungeMs,
+            ease: "Quad.easeOut",
+          });
+          this.scene.time.delayedCall(ANIM_TIMING.hitstopMs, () => {
+            this.spawnDamagePopups(actions);
+            this.shake(ANIM_TIMING.shakeNormalPx);
+            this.fadeDeadUnits(actions, resolve);
+          });
+        },
+      });
+    });
+  }
+
+  animateHqAttackAsync(attackerId: string, targetOwner: Owner, amount: number): Promise<void> {
+    return new Promise((resolve) => {
+      const attackerContainer = this.container.getByName(attackerId) as Phaser.GameObjects.Container | null;
+      const { originX, originY, tileSize } = this.layout;
+      const hqX = originX + (tileSize * BOARD_COLS) / 2;
+      const hqY = targetOwner === "enemy" ? originY - 8 : originY + tileSize * BOARD_ROWS + 8;
+
+      if (!attackerContainer) {
+        this.spawnHqPopup(hqX, hqY, amount);
+        this.shake(ANIM_TIMING.shakeHqPx);
+        this.scene.time.delayedCall(ANIM_TIMING.lungeMs, () => resolve());
+        return;
+      }
+
+      const startX = attackerContainer.x;
+      const startY = attackerContainer.y;
+      const lungeX = startX + (hqX - startX) * 0.28;
+      const lungeY = startY + (hqY - startY) * 0.28;
+
+      this.scene.tweens.add({
+        targets: attackerContainer,
+        x: lungeX,
+        y: lungeY,
+        duration: ANIM_TIMING.lungeMs,
+        ease: "Quad.easeOut",
+        onComplete: () => {
+          this.scene.tweens.add({
+            targets: attackerContainer,
+            x: startX,
+            y: startY,
+            duration: ANIM_TIMING.lungeMs,
+            ease: "Quad.easeOut",
+          });
+          this.scene.time.delayedCall(ANIM_TIMING.hitstopMs, () => {
+            this.spawnHqPopup(hqX, hqY, amount);
+            this.shake(ANIM_TIMING.shakeHqPx);
+            this.scene.time.delayedCall(ANIM_TIMING.lungeMs, () => resolve());
+          });
+        },
+      });
     });
   }
 
@@ -226,36 +246,16 @@ export class BoardView {
   }
 
   private computeLayout(): BoardLayout {
-    const width = this.scene.scale.width;
-    const height = this.scene.scale.height;
-    const trayHeight = height * LAYOUT.handTrayFraction;
-    const availableHeight = height - trayHeight;
-    const boardPixels = Math.min(width, availableHeight) * LAYOUT.boardFraction;
-    const baseTileSize = Math.floor(boardPixels / Math.max(BOARD_ROWS, BOARD_COLS));
-    const cardWidth = Phaser.Math.Clamp(width * 0.085, 76, 132);
-    const cardHeight = cardWidth * (7 / 5);
-    const handTopY = height - 8 - cardHeight * 1.5;
-    const hqMargin = 28;
-    const minOriginY = hqMargin;
-    const maxBoardBottom = handTopY - hqMargin - 8;
-    const tileSize = Math.min(
-      baseTileSize,
-      Math.floor((maxBoardBottom - minOriginY) / BOARD_ROWS),
-    );
-    const boardH = tileSize * BOARD_ROWS;
-    const boardW = tileSize * BOARD_COLS;
-    const originX = Math.round((width - boardW) / 2);
-    const baseOriginY = Math.round((availableHeight - tileSize * BOARD_ROWS) / 2);
-    // Narrow screens put the board under the HUD column; keep HQ labels below it.
-    const overlapsHud = originX < 226;
-    const hudClearOriginY = overlapsHud ? 178 : minOriginY;
-    const maxOriginY = Math.round(maxBoardBottom - boardH);
-    const originY = Phaser.Math.Clamp(baseOriginY, hudClearOriginY, maxOriginY);
+    const zone = computeBattleLayout(this.scene.scale.width, this.scene.scale.height);
     return {
-      originX,
-      originY,
-      tileSize,
+      originX: zone.board.originX,
+      originY: zone.board.originY,
+      tileSize: zone.board.tileSize,
     };
+  }
+
+  private canInteract(): boolean {
+    return this.callbacks?.canInteract ? this.callbacks.canInteract() : true;
   }
 
   private drawTiles(state: BattleState): void {
@@ -290,13 +290,15 @@ export class BoardView {
           .rectangle(center.x, center.y + tileSize / 2 - 1, tileSize - 2, 3, COLOR.bgDeep)
           .setAlpha(0.55);
 
-        // Only empty cells get tile-level taps; an occupied cell's tap is
-        // handled by that unit's own token (drawUnit), avoiding a double
-        // dispatch when both happen to sit at the same screen point.
         const occupied = state.units.some((u) => u.position.row === row && u.position.col === col);
         if (this.callbacks && !occupied) {
           tile.setInteractive();
-          tile.on("pointerup", () => this.callbacks!.onCellTap(pos));
+          tile.on("pointerup", () => {
+            if (!this.canInteract()) {
+              return;
+            }
+            this.callbacks!.onCellTap(pos);
+          });
         }
 
         this.container.add(
@@ -315,22 +317,22 @@ export class BoardView {
     const topY = originY;
     const bottomY = originY + tileSize * BOARD_ROWS;
     const enemyLine = this.scene.add
-      .rectangle(cx, topY - 6, boardW * 0.5, 3, COLOR.hq)
+      .rectangle(cx, topY - 4, boardW * 0.5, 3, COLOR.hq)
       .setAlpha(0.75);
     const enemyLabel = this.scene.add
-      .text(cx, topY - 20, "敵本陣", {
+      .text(cx, topY - 14, "敵本陣", {
         fontFamily: FONT_FAMILY,
-        fontSize: "13px",
+        fontSize: "12px",
         color: TEXT_COLOR.hq,
       })
       .setOrigin(0.5);
     const playerLine = this.scene.add
-      .rectangle(cx, bottomY + 6, boardW * 0.5, 3, COLOR.hq)
+      .rectangle(cx, bottomY + 4, boardW * 0.5, 3, COLOR.hq)
       .setAlpha(0.75);
     const playerLabel = this.scene.add
-      .text(cx, bottomY + 20, "自本陣", {
+      .text(cx, bottomY + 14, "自本陣", {
         fontFamily: FONT_FAMILY,
-        fontSize: "13px",
+        fontSize: "12px",
         color: TEXT_COLOR.hq,
       })
       .setOrigin(0.5);
@@ -359,7 +361,7 @@ export class BoardView {
     const name = this.scene.add
       .text(0, -size * 0.28, unit.definition.displayName, {
         fontFamily: FONT_FAMILY,
-        fontSize: `${Math.round(tileSize * 0.16)}px`,
+        fontSize: `${Math.max(9, Math.round(tileSize * 0.16))}px`,
         color: TEXT_COLOR.ink,
       })
       .setOrigin(0.5);
@@ -367,7 +369,7 @@ export class BoardView {
     const stats = this.scene.add
       .text(0, size * 0.26, `${unit.definition.attack} / ${unit.currentLife}`, {
         fontFamily: FONT_FAMILY,
-        fontSize: `${Math.round(tileSize * 0.2)}px`,
+        fontSize: `${Math.max(10, Math.round(tileSize * 0.2))}px`,
         color: TEXT_COLOR.ink,
         fontStyle: "bold",
       })
@@ -377,10 +379,35 @@ export class BoardView {
 
     if (this.callbacks) {
       token.setInteractive();
-      token.on("pointerup", () => this.callbacks!.onUnitTap(unit.unitId, unit.owner, unit.position));
+      token.on("pointerup", () => {
+        if (!this.canInteract()) {
+          return;
+        }
+        this.callbacks!.onUnitTap(unit.unitId, unit.owner, unit.position);
+      });
     }
 
     this.container.add(unitContainer);
+  }
+
+  private spawnHqPopup(x: number, y: number, amount: number): void {
+    const text = this.scene.add
+      .text(x, y, `-${amount}`, {
+        fontFamily: FONT_FAMILY,
+        fontSize: "24px",
+        color: TEXT_COLOR.hq,
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5)
+      .setDepth(500);
+    this.scene.tweens.add({
+      targets: text,
+      y: y - ANIM_TIMING.damagePopRisePx,
+      alpha: 0,
+      duration: ANIM_TIMING.damagePopMs,
+      ease: "Quad.easeOut",
+      onComplete: () => text.destroy(),
+    });
   }
 
   private spawnDamagePopups(actions: BattleAction[]): void {
@@ -400,9 +427,9 @@ export class BoardView {
         .setDepth(500);
       this.scene.tweens.add({
         targets: text,
-        y: center.y - DAMAGE_POP_RISE_PX,
+        y: center.y - ANIM_TIMING.damagePopRisePx,
         alpha: 0,
-        duration: DAMAGE_POP_MS,
+        duration: ANIM_TIMING.damagePopMs,
         ease: "Quad.easeOut",
         onComplete: () => text.destroy(),
       });
@@ -411,10 +438,9 @@ export class BoardView {
 
   private shake(amplitudePx: number): void {
     const intensity = amplitudePx / Math.max(this.scene.scale.width, this.scene.scale.height);
-    this.scene.cameras.main.shake(120, intensity);
+    this.scene.cameras.main.shake(ANIM_TIMING.shakeDurationMs, intensity);
   }
 
-  /** Fades any units the action list reports as dead (0.2s), then calls onComplete. */
   private fadeDeadUnits(actions: BattleAction[], onComplete: () => void): void {
     const deathIds = actions.filter((a) => a.type === "death" && a.unitId).map((a) => a.unitId!);
     if (deathIds.length === 0) {
@@ -437,9 +463,15 @@ export class BoardView {
       this.scene.tweens.add({
         targets: unitContainer,
         alpha: 0,
-        duration: DEATH_FADE_MS,
+        duration: ANIM_TIMING.deathFadeMs,
         onComplete: settle,
       });
     }
+  }
+
+  destroy(): void {
+    this.highlightTween?.stop();
+    this.highlightContainer.destroy(true);
+    this.container.destroy(true);
   }
 }

@@ -1,34 +1,31 @@
 import Phaser from "phaser";
+import { ANIM_TIMING } from "../config/battleTuning";
 import { createInitialBattleState } from "../core/factory";
-import { getLegalSummonCells } from "../core/rules.summon";
-import { getLegalMoveCells } from "../core/rules.move";
+import { createSeededShuffle } from "../core/rng";
 import { getLegalAttackCells } from "../core/rules.attack";
-import { getWinner } from "../core/winloss";
+import { getLegalMoveCells } from "../core/rules.move";
+import { getLegalSummonCells } from "../core/rules.summon";
 import { BattleState, BoardPosition, CardDefinition, Owner } from "../core/state";
+import { getWinner } from "../core/winloss";
 import { BattleController } from "../controller/BattleController";
+import type { BattleBridge, BattleSetup } from "../game/bridge";
+import { getQaParams } from "../game/qaParams";
+import { AnimationQueue } from "../view/AnimationQueue";
 import { BoardView } from "../view/BoardView";
-import { HandView } from "../view/HandView";
 import { CardView } from "../view/CardView";
 import { CardZoomOverlay } from "../view/CardZoomOverlay";
+import { HandView } from "../view/HandView";
 import { Hud } from "../view/Hud";
-import { getQaParams } from "../game/qaParams";
-import { createSeededShuffle } from "../core/rng";
 import { COLOR } from "../view/theme";
 
 function samePosition(a: BoardPosition, b: BoardPosition): boolean {
   return a.row === b.row && a.col === b.col;
 }
 
-const ENEMY_TURN_DELAY_MS = 600;
 const COMMANDER_ASSETS = new Map<string, string>([
   ["player-commander", `${import.meta.env.BASE_URL}generals/player-commander.png`],
   ["enemy-commander", `${import.meta.env.BASE_URL}generals/enemy-commander.png`],
 ]);
-
-interface BattleSetup {
-  playerDeck?: CardDefinition[];
-  enemyDeck?: CardDefinition[];
-}
 
 function nonEmptyDeck(deck: CardDefinition[] | undefined): CardDefinition[] | undefined {
   return deck && deck.length > 0 ? deck : undefined;
@@ -51,20 +48,15 @@ function collectArtAssets(state: BattleState): Map<string, string> {
   return assets;
 }
 
-/**
- * Battle scene. T5 renders the board + units, T6 renders the player's hand
- * as a fan, T7 adds tap-to-zoom, T8 adds drag-to-summon, T9 adds
- * select-then-move/attack on the board, T10 adds the HUD (mana/life/turn +
- * End Turn + enemy-HQ attack button), a dummy enemy turn, and the win/lose
- * transition to ResultScene — closing the menu -> battle -> result -> menu
- * loop.
- */
 export class BattleScene extends Phaser.Scene {
   private controller!: BattleController;
+  private animationQueue!: AnimationQueue;
   private boardView!: BoardView;
   private handView!: HandView;
   private cardZoomOverlay!: CardZoomOverlay;
   private hud!: Hud;
+  private bridge?: BattleBridge;
+  private alive = false;
 
   private selectedUnitId: string | null = null;
   private moveCells: BoardPosition[] = [];
@@ -76,46 +68,101 @@ export class BattleScene extends Phaser.Scene {
   }
 
   create(): void {
-    const setup = this.registry.get("battleSetup") as BattleSetup | undefined;
+    this.alive = true;
+    this.selectedUnitId = null;
+    this.moveCells = [];
+    this.attackCells = [];
+    this.canAttackEnemyHq = false;
+
+    this.bridge = this.registry.get("battleBridge") as BattleBridge | undefined;
+    const setup: BattleSetup | undefined =
+      this.bridge?.getSetup() ?? (this.registry.get("battleSetup") as BattleSetup | undefined);
     const qaParams = getQaParams();
+
     this.cameras.main.setBackgroundColor("#0b0e14");
     const initialState = createInitialBattleState({
       playerDeck: nonEmptyDeck(setup?.playerDeck),
       enemyDeck: nonEmptyDeck(setup?.enemyDeck),
       shuffle: qaParams.seed !== undefined ? createSeededShuffle(qaParams.seed) : undefined,
     });
+
     this.controller = new BattleController(initialState);
+    this.animationQueue = new AnimationQueue((busy) => {
+      if (!this.alive) {
+        return;
+      }
+      this.controller.setInputLocked(busy);
+      this.updateQaHook();
+    });
+
     this.boardView = new BoardView(this, {
+      canInteract: () => this.canPlayerInteract(),
       onCellTap: (pos) => this.handleCellTap(pos),
       onUnitTap: (unitId, owner, pos) => this.handleUnitTap(unitId, owner, pos),
     });
-    this.cardZoomOverlay = new CardZoomOverlay(this);
+
+    this.cardZoomOverlay = new CardZoomOverlay(this, () => this.updateQaHook());
+
     this.handView = new HandView(this, {
+      canInteract: () => this.canPlayerInteract(),
       onTap: (handCard) => {
+        if (!this.canPlayerInteract()) {
+          return;
+        }
         this.cardZoomOverlay.show(handCard.definition);
-        this.updateQaHook();
       },
       onDragStart: (handIndex) => this.handleDragStart(handIndex),
       onDragMove: () => {
-        // Legal cells are highlighted for the whole drag; per-cell hover
-        // feedback is not part of the T8 spec.
+        // Legal cells stay highlighted throughout the drag.
       },
       onDragEnd: (card, handIndex, x, y) => this.handleDragEnd(card, handIndex, x, y),
     });
+
     this.hud = new Hud(this, {
+      canInteract: () => this.canPlayerInteract(),
       onEndTurn: () => this.handleEndTurn(),
       onAttackEnemyHq: () => this.handleAttackEnemyHq(),
     });
+
     this.render();
     this.loadCardArt(initialState);
 
     this.scale.on("resize", this.handleResize, this);
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanupQaHook, this);
-    this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanupQaHook, this);
-    document.fonts.ready.then(() => this.render());
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
+    this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup, this);
+
+    document.fonts.ready.then(() => {
+      if (this.alive) {
+        this.render();
+      }
+    });
+  }
+
+  private canPlayerInteract(): boolean {
+    return (
+      this.alive &&
+      this.controller.getState().currentTurn === "player" &&
+      !this.controller.isInputLocked() &&
+      !this.animationQueue.isBusy &&
+      !this.cardZoomOverlay.isBlockingInput()
+    );
+  }
+
+  private cleanup(): void {
+    this.alive = false;
+    this.scale.off("resize", this.handleResize, this);
+    this.animationQueue?.cancel();
+    this.boardView?.destroy();
+    this.handView?.destroy();
+    this.hud?.destroy();
+    this.cardZoomOverlay?.destroy();
+    this.cleanupQaHook();
   }
 
   private cleanupQaHook(): void {
+    if (typeof window === "undefined") {
+      return;
+    }
     const win = window as unknown as { __GENJU__?: { ready: boolean } };
     if (win.__GENJU__) {
       win.__GENJU__ = { ...win.__GENJU__, ready: false };
@@ -123,7 +170,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private updateQaHook(): void {
-    if (!getQaParams().qa || typeof window === "undefined") {
+    if (!this.alive || !getQaParams().qa || typeof window === "undefined") {
       return;
     }
     const win = window as unknown as Record<string, unknown>;
@@ -131,7 +178,7 @@ export class BattleScene extends Phaser.Scene {
       ready: true,
       scene: "Battle",
       state: this.controller.getState(),
-      isBusy: false,
+      isBusy: this.animationQueue.isBusy,
       zoomOpen: this.cardZoomOverlay.getIsOpen(),
       boardLayout: this.boardView.getLayout(),
       cellCenter: (row: number, col: number) => this.boardView.cellCenter({ row, col }),
@@ -152,11 +199,18 @@ export class BattleScene extends Phaser.Scene {
     if (!queued) {
       return;
     }
-    this.load.once(Phaser.Loader.Events.COMPLETE, () => this.render());
+    this.load.once(Phaser.Loader.Events.COMPLETE, () => {
+      if (this.alive) {
+        this.render();
+      }
+    });
     this.load.start();
   }
 
   private render(): void {
+    if (!this.alive) {
+      return;
+    }
     const state = this.controller.getState();
     this.boardView.render(state);
     this.handView.render(state);
@@ -185,6 +239,9 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private handleUnitTap(unitId: string, owner: Owner, pos: BoardPosition): void {
+    if (!this.canPlayerInteract()) {
+      return;
+    }
     const state = this.controller.getState();
 
     if (this.selectedUnitId && this.attackCells.some((c) => samePosition(c, pos))) {
@@ -197,11 +254,13 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
-    // Tapped an enemy unit that isn't a legal attack target: deselect.
     this.clearSelection();
   }
 
   private handleCellTap(pos: BoardPosition): void {
+    if (!this.canPlayerInteract()) {
+      return;
+    }
     if (this.selectedUnitId && this.moveCells.some((c) => samePosition(c, pos))) {
       this.performMove(this.selectedUnitId, pos);
       return;
@@ -210,17 +269,26 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private handleAttackEnemyHq(): void {
-    if (!this.selectedUnitId || !this.canAttackEnemyHq) {
+    if (!this.canPlayerInteract() || !this.selectedUnitId || !this.canAttackEnemyHq) {
       return;
     }
     const attackerId = this.selectedUnitId;
-    const result = this.controller.tryAttackHeadquarters(attackerId);
+    const before = this.controller.getState();
+    const attacker = before.units.find((u) => u.unitId === attackerId);
+    const result = this.controller.tryAttackHeadquarters("player", attackerId);
     this.clearSelection();
     if (!result.ok) {
       return;
     }
-    this.render();
-    this.checkGameOver();
+    const damage = attacker?.definition.attack ?? 1;
+    void this.animationQueue.enqueue(async () => {
+      await this.boardView.animateHqAttackAsync(attackerId, "enemy", damage);
+      if (!this.alive) {
+        return;
+      }
+      this.render();
+      this.checkGameOver();
+    });
   }
 
   private performMove(unitId: string, target: BoardPosition): void {
@@ -231,27 +299,39 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
     const from = unit.position;
-    const result = this.controller.tryMove(unitId, target);
+    const result = this.controller.tryMove("player", unitId, target);
     this.clearSelection();
     if (!result.ok) {
       return;
     }
-    this.boardView.animateMove(unitId, from, target, () => this.render());
+    void this.animationQueue.enqueue(async () => {
+      await this.boardView.animateMoveAsync(unitId, from, target);
+      if (this.alive) {
+        this.render();
+      }
+    });
   }
 
   private performAttack(attackerId: string, targetId: string): void {
-    const result = this.controller.tryAttack(attackerId, targetId);
+    const result = this.controller.tryAttack("player", attackerId, targetId);
     this.clearSelection();
     if (!result.ok) {
       return;
     }
-    this.boardView.animateAttack(attackerId, targetId, result.actions, () => {
+    void this.animationQueue.enqueue(async () => {
+      await this.boardView.animateAttackAsync(attackerId, targetId, result.actions);
+      if (!this.alive) {
+        return;
+      }
       this.render();
       this.checkGameOver();
     });
   }
 
   private handleDragStart(_handIndex: number): void {
+    if (!this.canPlayerInteract()) {
+      return;
+    }
     this.clearSelection();
     const state = this.controller.getState();
     const cells = getLegalSummonCells(state, state.currentTurn);
@@ -260,29 +340,45 @@ export class BattleScene extends Phaser.Scene {
 
   private handleDragEnd(card: CardView, handIndex: number, x: number, y: number): void {
     this.boardView.clearHighlights();
+    if (!this.canPlayerInteract()) {
+      card.returnToOrigin();
+      return;
+    }
     const target = this.boardView.cellAt(x, y);
-    const result = target ? this.controller.trySummon(handIndex, target) : { ok: false as const };
+    const result = target ? this.controller.trySummon("player", handIndex, target) : { ok: false as const };
 
     if (result.ok) {
       const summonAction = result.actions.find((a) => a.type === "summon");
-      card.shrinkAndDestroy(() => {
-        this.render();
-        if (summonAction?.unitId) {
-          this.boardView.playSpawnPop(summonAction.unitId);
-        }
-      });
+      void this.animationQueue.enqueue(
+        () =>
+          new Promise<void>((resolve) => {
+            card.shrinkAndDestroy(async () => {
+              if (!this.alive) {
+                resolve();
+                return;
+              }
+              this.render();
+              if (summonAction?.unitId) {
+                await this.boardView.playSpawnPopAsync(summonAction.unitId);
+              }
+              resolve();
+            });
+          }),
+      );
     } else {
       card.returnToOrigin();
     }
   }
 
   private handleEndTurn(): void {
-    const state = this.controller.getState();
-    if (state.currentTurn !== "player") {
+    if (!this.canPlayerInteract()) {
       return;
     }
     this.clearSelection();
-    this.controller.endTurn();
+    const result = this.controller.endTurn("player");
+    if (!result.ok) {
+      return;
+    }
     this.render();
     if (this.checkGameOver()) {
       return;
@@ -290,30 +386,47 @@ export class BattleScene extends Phaser.Scene {
     this.runEnemyTurn();
   }
 
-  /** Dummy enemy turn (plan: "対戦相手はまず固定/ランダム1手のダミーでよい"):
-   * the first enemy unit that still can attacks the player HQ directly, then
-   * the turn passes back. */
   private runEnemyTurn(): void {
-    this.time.delayedCall(ENEMY_TURN_DELAY_MS, () => {
+    void this.animationQueue.enqueue(async () => {
+      await this.delay(ANIM_TIMING.aiStepDelayMs);
+      if (!this.alive) {
+        return;
+      }
       const state = this.controller.getState();
       const attacker = state.units.find((u) => u.owner === "enemy" && !u.hasAttackedThisTurn);
       if (attacker) {
-        this.controller.tryAttackHeadquarters(attacker.unitId);
+        const result = this.controller.tryAttackHeadquarters("enemy", attacker.unitId);
+        if (result.ok) {
+          await this.boardView.animateHqAttackAsync(attacker.unitId, "player", attacker.definition.attack);
+        }
+        if (!this.alive) {
+          return;
+        }
         this.render();
         if (this.checkGameOver()) {
           return;
         }
       }
-      this.controller.endTurn();
+      this.controller.endTurn("enemy");
+      if (!this.alive) {
+        return;
+      }
       this.render();
       this.checkGameOver();
     });
   }
 
-  /** Returns true (and transitions to ResultScene) if the match has ended. */
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      this.time.delayedCall(ms, () => resolve());
+    });
+  }
+
   private checkGameOver(): boolean {
-    const winner = getWinner(this.controller.getState());
+    const state = this.controller.getState();
+    const winner = getWinner(state);
     if (winner) {
+      this.bridge?.onBattleEnd?.({ winner, turnNumber: state.turnNumber });
       this.scene.start("Result", { winner });
       return true;
     }
@@ -321,6 +434,8 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private handleResize(): void {
-    this.render();
+    if (this.alive) {
+      this.render();
+    }
   }
 }

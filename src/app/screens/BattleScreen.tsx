@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { deckToCoreDefs } from "../../game/catalogToCore";
 import { createGame } from "../../game/createGame";
+import type { BattleSetup } from "../../game/bridge";
 import { useSaveStore } from "../save/store";
 import { useAppStore } from "../store";
 import { buttonStyle } from "./styles";
@@ -16,20 +17,38 @@ export function BattleScreen() {
   );
   const playerDeck = useMemo(() => (activeDeck ? deckToCoreDefs(activeDeck) : []), [activeDeck]);
 
+  const setupRef = useRef<BattleSetup>({});
+  setupRef.current = {
+    playerDeck: playerDeck.length > 0 ? playerDeck : undefined,
+  };
+
   useEffect(() => {
     if (!ref.current) {
       return;
     }
-    const game = playerDeck.length > 0
-      ? createGame(ref.current, { playerDeck })
-      : createGame(ref.current);
-    return () => game.destroy(true);
-  }, [playerDeck]);
+    const game = createGame(ref.current, {
+      getSetup: () => setupRef.current,
+      onExitToLobby: () => setScreen("lobby"),
+    });
+    return () => {
+      game.destroy(true);
+    };
+  }, [setScreen]);
 
   return (
     <>
       <button
-        style={{ ...buttonStyle, position: "fixed", left: 16, top: 16, zIndex: 10 }}
+        style={{
+          ...buttonStyle,
+          position: "fixed",
+          right: 12,
+          top: 6,
+          height: 30,
+          minHeight: 30,
+          padding: "0 14px",
+          fontSize: 13,
+          zIndex: 10,
+        }}
         onClick={() => setScreen("lobby")}
       >
         ロビーへ

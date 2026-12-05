@@ -109,10 +109,20 @@ async function getBattleSnapshot(page) {
       minCardTop,
       handBoardOverlapPx: minCardTop === Infinity ? 0 : Math.max(0, boardBottom - minCardTop),
       handCards: g.handCards,
-      playableCard: g.handCards.find((c) => {
-        const handEntry = g.state.playerHand[c.index];
-        return handEntry && handEntry.definition.manaCost <= g.state.playerMana;
-      }) ?? g.handCards[0] ?? null,
+      playableCard: (() => {
+        const idx = g.handCards.findIndex((c) => {
+          const handEntry = g.state.playerHand[c.index];
+          return handEntry && handEntry.definition.manaCost <= g.state.playerMana;
+        });
+        const card = idx >= 0 ? g.handCards[idx] : g.handCards[0];
+        if (!card) return null;
+        const isCoveredOnRight = card.index < g.handCards.length - 1;
+        return {
+          ...card,
+          hitX: isCoveredOnRight ? card.x - card.width * 0.25 : card.x,
+          hitY: card.y,
+        };
+      })(),
       summonTarget: cell42,
       buttons: g.buttons,
     };
@@ -176,23 +186,30 @@ try {
 
     if (pcInit?.playableCard) {
       // Tap card to verify zoom open + close without bleedthrough
-      await page.mouse.click(pcInit.playableCard.x, pcInit.playableCard.y);
+      await page.mouse.click(pcInit.playableCard.hitX, pcInit.playableCard.hitY);
       await page.waitForTimeout(250);
       const duringZoom = await getBattleSnapshot(page);
       zoomVerified = Boolean(duringZoom?.zoomOpen);
       if (duringZoom?.zoomOpen) {
         await page.mouse.click(1240, 400);
-        await page.waitForTimeout(200);
+        await page.waitForFunction(() => Boolean(window.__GENJU__ && !window.__GENJU__.zoomOpen), null, {
+          timeout: 3000,
+        });
+        await page.waitForTimeout(120);
       }
 
       // Drag playable card to summon zone (4, 2)
       const beforeSummon = await getBattleSnapshot(page);
       if (beforeSummon?.playableCard) {
-        await page.mouse.move(beforeSummon.playableCard.x, beforeSummon.playableCard.y);
+        await page.mouse.move(beforeSummon.playableCard.hitX, beforeSummon.playableCard.hitY);
         await page.mouse.down();
         await page.mouse.move(beforeSummon.summonTarget.x, beforeSummon.summonTarget.y, { steps: 14 });
         await page.mouse.up();
-        await page.waitForTimeout(600);
+        await page.waitForFunction(
+          (prevUnits) => Boolean(window.__GENJU__ && !window.__GENJU__.isBusy && window.__GENJU__.state.units.length > prevUnits),
+          beforeSummon.unitCount,
+          { timeout: 5000 },
+        ).catch(() => {});
         const afterSummon = await getBattleSnapshot(page);
         summonVerified = Boolean(
           afterSummon &&
@@ -201,11 +218,21 @@ try {
       }
     }
 
-    // End turn and verify turn advances
+    // End turn and wait deterministically for enemy turn animation + turn return
     const beforeEndTurn = await getBattleSnapshot(page);
     if (beforeEndTurn?.buttons?.endTurn) {
       await page.mouse.click(beforeEndTurn.buttons.endTurn.x, beforeEndTurn.buttons.endTurn.y);
-      await page.waitForTimeout(1200);
+      await page.waitForFunction(
+        (prevTurn) =>
+          Boolean(
+            window.__GENJU__ &&
+              !window.__GENJU__.isBusy &&
+              window.__GENJU__.state.currentTurn === "player" &&
+              window.__GENJU__.state.turnNumber > prevTurn,
+          ),
+        beforeEndTurn.turnNumber,
+        { timeout: 8000 },
+      ).catch(() => {});
       const afterEndTurn = await getBattleSnapshot(page);
       endTurnVerified = Boolean(afterEndTurn && afterEndTurn.turnNumber > beforeEndTurn.turnNumber);
     }

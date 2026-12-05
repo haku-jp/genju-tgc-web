@@ -1,13 +1,9 @@
 import Phaser from "phaser";
 import { BattleScene } from "../scenes/BattleScene";
-import { MenuScene } from "../scenes/MenuScene";
 import { ResultScene } from "../scenes/ResultScene";
-import type { CardDefinition } from "../core/state";
+import type { BattleBridge } from "./bridge";
 
-export interface BattleSetup {
-  playerDeck?: CardDefinition[];
-  enemyDeck?: CardDefinition[];
-}
+export type { BattleBridge, BattleSetup, BattleSummary } from "./bridge";
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -16,11 +12,11 @@ const config: Phaser.Types.Core.GameConfig = {
     mode: Phaser.Scale.RESIZE,
     autoCenter: Phaser.Scale.CENTER_BOTH,
   },
-  scene: [MenuScene, BattleScene, ResultScene],
+  scene: [BattleScene, ResultScene],
 };
 
-export function createGame(parent: HTMLElement, setup?: BattleSetup): Phaser.Game {
+export function createGame(parent: HTMLElement, bridge: BattleBridge): Phaser.Game {
   const game = new Phaser.Game({ ...config, parent });
-  game.registry.set("battleSetup", setup ?? {});
+  game.registry.set("battleBridge", bridge);
   return game;
 }

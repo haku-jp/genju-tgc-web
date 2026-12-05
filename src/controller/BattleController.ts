@@ -1,9 +1,9 @@
-// Translates view-layer intents into core rule calls. Holds the single
-// mutable reference to the current BattleState; the view never mutates state
-// itself and never decides success/failure — see Docs/BATTLE_INTERACTION_SPEC.md.
+// Translates view-layer and AI intents into core rule calls. Holds the single
+// mutable reference to BattleState and enforces actor turn ownership + input
+// locking — see Docs/BATTLE_INTERACTION_SPEC.md.
 
-import { BattleState, BoardPosition } from "../core/state";
-import { CommandResult } from "../core/result";
+import { BattleState, BoardPosition, Owner } from "../core/state";
+import { CommandResult, fail } from "../core/result";
 import { trySummon } from "../core/rules.summon";
 import { tryMove } from "../core/rules.move";
 import { tryAttack, tryAttackHeadquarters } from "../core/rules.attack";
@@ -11,6 +11,7 @@ import { endTurn } from "../core/rules.turn";
 
 export class BattleController {
   private state: BattleState;
+  private inputLocked = false;
 
   constructor(initialState: BattleState) {
     this.state = initialState;
@@ -20,43 +21,57 @@ export class BattleController {
     return this.state;
   }
 
-  trySummon(handIndex: number, target: BoardPosition): CommandResult {
-    const result = trySummon(this.state, handIndex, target);
+  isInputLocked(): boolean {
+    return this.inputLocked;
+  }
+
+  setInputLocked(locked: boolean): void {
+    this.inputLocked = locked;
+  }
+
+  private guardActor(actor: Owner): CommandResult | null {
+    if (actor === "player" && this.inputLocked) {
+      return fail(this.state, "Player input is locked.");
+    }
+    if (this.state.currentTurn !== actor) {
+      return fail(this.state, `Not ${actor}'s turn.`);
+    }
+    return null;
+  }
+
+  private apply(actor: Owner, execute: () => CommandResult): CommandResult {
+    const blocked = this.guardActor(actor);
+    if (blocked) {
+      return blocked;
+    }
+    const result = execute();
     if (result.ok) {
       this.state = result.state;
     }
     return result;
   }
 
-  tryMove(unitId: string, target: BoardPosition): CommandResult {
-    const result = tryMove(this.state, unitId, target);
-    if (result.ok) {
-      this.state = result.state;
-    }
-    return result;
+  trySummon(actor: Owner, handIndex: number, target: BoardPosition): CommandResult {
+    return this.apply(actor, () => trySummon(this.state, handIndex, target));
   }
 
-  tryAttack(attackerId: string, targetId: string): CommandResult {
-    const result = tryAttack(this.state, attackerId, targetId);
-    if (result.ok) {
-      this.state = result.state;
-    }
-    return result;
+  tryMove(actor: Owner, unitId: string, target: BoardPosition): CommandResult {
+    return this.apply(actor, () => tryMove(this.state, unitId, target));
   }
 
-  tryAttackHeadquarters(attackerId: string): CommandResult {
-    const result = tryAttackHeadquarters(this.state, attackerId);
-    if (result.ok) {
-      this.state = result.state;
-    }
-    return result;
+  tryAttack(actor: Owner, attackerId: string, targetId: string): CommandResult {
+    return this.apply(actor, () => tryAttack(this.state, attackerId, targetId));
   }
 
-  endTurn(): CommandResult {
-    const result = endTurn(this.state);
-    if (result.ok) {
-      this.state = result.state;
-    }
-    return result;
+  tryAttackHeadquarters(actor: Owner, attackerId: string): CommandResult {
+    return this.apply(actor, () => tryAttackHeadquarters(this.state, attackerId));
+  }
+
+  endTurn(actor: Owner): CommandResult {
+    return this.apply(actor, () => endTurn(this.state));
+  }
+
+  replaceState(nextState: BattleState): void {
+    this.state = nextState;
   }
 }

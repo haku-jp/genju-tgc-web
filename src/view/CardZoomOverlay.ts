@@ -1,14 +1,15 @@
 import Phaser from "phaser";
+import { ANIM_TIMING } from "../config/battleTuning";
 import { CardDefinition } from "../core/state";
 import { CARD_BY_ID, type CardDef } from "../data/cards";
 import { wrapJa } from "./jaWrap";
 import { FONT_BODY, FONT_NUM, FONT_TITLE, TEXT_COLOR } from "./theme";
 
-const ZOOM_DURATION_MS = 150;
 const OVERLAY_DEPTH = 10000;
 /** Tall card so the full 2:3 art is shown without vertical cropping. */
 const CARD_RATIO = 2.25; // height / width
 const CARD_WIDTH_FRACTION = 0.42;
+const CLOSE_BLEED_GUARD_MS = 80;
 
 const FRAME_BG = 0x11151d;
 const TITLE_BG = 0x1b2331;
@@ -49,43 +50,60 @@ export class CardZoomOverlay {
   private readonly scrim: Phaser.GameObjects.Rectangle;
   private readonly card: Phaser.GameObjects.Container;
   private readonly masks: Phaser.GameObjects.Graphics[] = [];
+  private readonly onVisibilityChange?: (isOpen: boolean) => void;
   private isOpen = false;
+  private openedAt = 0;
+  private closedAt = 0;
 
-  constructor(scene: Phaser.Scene) {
+  constructor(scene: Phaser.Scene, onVisibilityChange?: (isOpen: boolean) => void) {
     this.scene = scene;
+    this.onVisibilityChange = onVisibilityChange;
     this.container = scene.add.container(0, 0).setDepth(OVERLAY_DEPTH).setVisible(false);
 
     this.scrim = scene.add
       .rectangle(0, 0, 0, 0, 0x000000, 0.62)
       .setOrigin(0)
       .setInteractive()
-      .on("pointerdown", () => this.close());
+      .on("pointerup", this.handleClosePointerUp, this);
     this.card = scene.add.container(0, 0);
     this.card.setSize(0, 0);
 
     this.container.add([this.scrim, this.card]);
-    this.scene.input.on("pointerdown", () => {
-      if (this.isOpen) {
-        this.close();
-      }
-    });
+    this.scene.input.on("pointerup", this.handleClosePointerUp, this);
   }
 
   getIsOpen(): boolean {
     return this.isOpen;
   }
 
+  /** True while open or during the brief post-close frame window to prevent pointer bleedthrough. */
+  isBlockingInput(): boolean {
+    return this.isOpen || performance.now() - this.closedAt < CLOSE_BLEED_GUARD_MS;
+  }
+
+  private handleClosePointerUp(): void {
+    if (!this.isOpen) {
+      return;
+    }
+    if (performance.now() - this.openedAt < CLOSE_BLEED_GUARD_MS) {
+      return;
+    }
+    this.close();
+  }
+
   show(definition: CardDefinition): void {
     this.layout(definition);
     this.container.setVisible(true);
     this.isOpen = true;
+    this.openedAt = performance.now();
     this.card.setScale(0.4);
     this.scene.tweens.add({
       targets: this.card,
       scale: 1,
-      duration: ZOOM_DURATION_MS,
+      duration: ANIM_TIMING.zoomMs,
       ease: "Cubic.easeOut",
     });
+    this.onVisibilityChange?.(true);
   }
 
   close(): void {
@@ -93,13 +111,26 @@ export class CardZoomOverlay {
       return;
     }
     this.isOpen = false;
+    this.closedAt = performance.now();
     this.container.setVisible(false);
+    this.onVisibilityChange?.(false);
+  }
+
+  destroy(): void {
+    this.scene.input.off("pointerup", this.handleClosePointerUp, this);
+    this.scrim.off("pointerup", this.handleClosePointerUp, this);
+    this.masks.splice(0).forEach((mask) => mask.destroy());
+    this.card.removeAll(true);
+    this.container.destroy(true);
   }
 
   private layout(definition: CardDefinition): void {
     const screenWidth = this.scene.scale.width;
     const screenHeight = this.scene.scale.height;
     this.scrim.setSize(screenWidth, screenHeight);
+    if (this.scrim.input?.hitArea instanceof Phaser.Geom.Rectangle) {
+      this.scrim.input.hitArea.setSize(screenWidth, screenHeight);
+    }
 
     // Size the (tall) card and clamp to the screen height.
     let width = screenWidth * CARD_WIDTH_FRACTION;
@@ -132,7 +163,7 @@ export class CardZoomOverlay {
       new Phaser.Geom.Rectangle(cardLeft, cardTop, width, height),
       Phaser.Geom.Rectangle.Contains,
     );
-    frame.on("pointerdown", () => this.close());
+    frame.on("pointerup", this.handleClosePointerUp, this);
 
     let y = cardTop + W * 0.04;
 
