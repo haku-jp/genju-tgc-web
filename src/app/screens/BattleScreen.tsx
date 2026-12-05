@@ -4,7 +4,6 @@ import { createGame } from "../../game/createGame";
 import type { BattleSetup } from "../../game/bridge";
 import { useSaveStore } from "../save/store";
 import { useAppStore } from "../store";
-import { buttonStyle } from "./styles";
 
 export function BattleScreen() {
   const ref = useRef<HTMLDivElement>(null);
@@ -44,17 +43,15 @@ export function BattleScreen() {
   return (
     <>
       <button
+        type="button"
+        className="g-btn g-btn--ghost g-btn--compact"
         style={{
-          ...buttonStyle,
           position: "fixed",
           right: 12,
-          top: 6,
+          top: 5,
           minWidth: 88,
-          width: "auto",
           height: 30,
           minHeight: 30,
-          padding: "0 14px",
-          fontSize: 13,
           zIndex: 10,
         }}
         onClick={() => setScreen("lobby")}

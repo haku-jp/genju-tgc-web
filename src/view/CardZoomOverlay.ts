@@ -1,31 +1,20 @@
+// Readable Card Hover Inspector (upper-right rail, clear of buttons) and
+// 2-Column Tap Modal Zoom (full 2:3 showcase left, crisp rules & stats right).
+// Never stretches cards into tall 2.25 strips.
+
 import Phaser from "phaser";
 import { ANIM_TIMING } from "../config/battleTuning";
 import { CardDefinition } from "../core/state";
 import { CARD_BY_ID, type CardDef } from "../data/cards";
 import { wrapJa } from "./jaWrap";
-import { FONT_BODY, FONT_NUM, FONT_TITLE, TEXT_COLOR } from "./theme";
+import { computeBattleLayout } from "./layout";
+import { ensureRoundedRectArtTexture } from "./portraitTexture";
+import { COLOR, FONT_BODY, FONT_NUM, FONT_TITLE, FONT_UI, RARITY_COLOR, TEXT_COLOR, UI_SURFACE } from "./theme";
+import { drawGlassPanel } from "./uiPrimitives";
 
 const OVERLAY_DEPTH = 10000;
 const HOVER_PREVIEW_DEPTH = 9000;
-/** Tall card so the full 2:3 art is shown without vertical cropping. */
-const CARD_RATIO = 2.25; // height / width
-const CARD_WIDTH_FRACTION = 0.42;
 const CLOSE_BLEED_GUARD_MS = 80;
-
-const FRAME_BG = 0x11151d;
-const TITLE_BG = 0x1b2331;
-const ART_BG = 0x0d1016;
-const RULES_BG = 0x20242c;
-const INNER_BORDER = 0x2a3344;
-const COST_BG = 0x3da9fc;
-const STAT_BG = 0x7a2330;
-
-const RARITY_EDGE: Record<string, number> = {
-  I: 0xf2e3b3,
-  L: 0xe8c870,
-  R: 0x3da9fc,
-  S: 0x8b97a6,
-};
 
 const TYPE_NAME: Record<string, string> = {
   genju: "幻獣",
@@ -41,6 +30,8 @@ interface DisplayCard {
   attack?: number;
   health?: number;
   piece?: string;
+  movement?: string;
+  attackRange?: string;
   rulesText: string;
   flavorText?: string;
 }
@@ -50,9 +41,7 @@ export class CardZoomOverlay {
   private readonly container: Phaser.GameObjects.Container;
   private readonly scrim: Phaser.GameObjects.Rectangle;
   private readonly card: Phaser.GameObjects.Container;
-  private readonly masks: Phaser.GameObjects.Graphics[] = [];
   private readonly hoverContainer: Phaser.GameObjects.Container;
-  private readonly hoverMasks: Phaser.GameObjects.Graphics[] = [];
   private readonly onVisibilityChange?: () => void;
   private isOpen = false;
   private hoverCardId: string | null = null;
@@ -65,7 +54,7 @@ export class CardZoomOverlay {
     this.container = scene.add.container(0, 0).setDepth(OVERLAY_DEPTH).setVisible(false);
 
     this.scrim = scene.add
-      .rectangle(0, 0, 0, 0, 0x000000, 0.62)
+      .rectangle(0, 0, 0, 0, 0x03050a, 0.74)
       .setOrigin(0)
       .setInteractive()
       .on("pointerup", this.handleClosePointerUp, this);
@@ -75,7 +64,7 @@ export class CardZoomOverlay {
     this.container.add([this.scrim, this.card]);
     this.scene.input.on("pointerup", this.handleClosePointerUp, this);
 
-    // Non-interactive floating hover preview on the right side.
+    // Non-interactive floating hover inspector in upper-right rail.
     this.hoverContainer = scene.add
       .container(0, 0)
       .setDepth(HOVER_PREVIEW_DEPTH)
@@ -111,7 +100,7 @@ export class CardZoomOverlay {
     this.container.setVisible(true);
     this.isOpen = true;
     this.openedAt = performance.now();
-    this.card.setScale(0.4);
+    this.card.setScale(0.92);
     this.scene.tweens.add({
       targets: this.card,
       scale: 1,
@@ -141,24 +130,33 @@ export class CardZoomOverlay {
     this.hoverCardId = definition.cardId;
     const screenWidth = this.scene.scale.width;
     const screenHeight = this.scene.scale.height;
+    const zone = computeBattleLayout(screenWidth, screenHeight);
+    const compact = screenHeight < 480;
 
-    const maxH = Math.min(screenHeight * 0.62, 470);
-    let width = Math.min(screenWidth * 0.24, maxH / CARD_RATIO);
-    width = Math.max(width, 150);
-    let height = width * CARD_RATIO;
-    if (height > maxH) {
-      height = maxH;
-      width = height / CARD_RATIO;
-    }
+    // Anchor cleanly above right-hand action buttons (never overlapping End Turn / Attack HQ)
+    const topY = zone.topBar.height + 10;
+    const maxBottom = zone.isLandscape
+      ? zone.rightCol.y + zone.rightCol.height - 106
+      : zone.rightCol.y - 8;
+    const maxAvailH = Math.max(210, maxBottom - topY);
 
-    const cardX = screenWidth - width / 2 - 14;
-    const cardY = Math.max(height / 2 + 48, Math.min(screenHeight * 0.44, screenHeight - height / 2 - 12));
+    const width = compact
+      ? Math.min(242, Math.max(198, Math.round(screenWidth * 0.27)))
+      : Math.min(304, Math.max(256, zone.rightCol.width + 36));
+
+    const padding = compact ? 10 : 13;
+    const innerW = width - padding * 2;
+    const artH = Math.round(innerW * (compact ? 0.44 : 0.56));
+    const desiredH = compact ? Math.min(maxAvailH, 270) : Math.min(maxAvailH, 396);
+    const height = Math.max(210, desiredH);
+
+    const panelX = screenWidth - width / 2 - 14;
+    const panelY = topY + height / 2;
 
     this.hoverContainer.removeAll(true);
-    this.hoverMasks.splice(0).forEach((mask) => mask.destroy());
-    this.hoverContainer.setPosition(cardX, cardY);
+    this.hoverContainer.setPosition(panelX, panelY);
 
-    const nodes = this.buildCardVisual(definition, width, height, cardX, cardY, this.hoverMasks, false);
+    const nodes = this.buildHoverInspector(definition, width, height, padding, artH, compact);
     this.hoverContainer.add(nodes);
     this.hoverContainer.setVisible(true);
     this.onVisibilityChange?.();
@@ -171,19 +169,187 @@ export class CardZoomOverlay {
     this.hoverCardId = null;
     this.hoverContainer.setVisible(false);
     this.hoverContainer.removeAll(true);
-    this.hoverMasks.splice(0).forEach((mask) => mask.destroy());
     this.onVisibilityChange?.();
   }
 
   destroy(): void {
     this.scene.input.off("pointerup", this.handleClosePointerUp, this);
     this.scrim.off("pointerup", this.handleClosePointerUp, this);
-    this.masks.splice(0).forEach((mask) => mask.destroy());
-    this.hoverMasks.splice(0).forEach((mask) => mask.destroy());
     this.card.removeAll(true);
     this.hoverContainer.removeAll(true);
     this.container.destroy(true);
     this.hoverContainer.destroy(true);
+  }
+
+  private buildHoverInspector(
+    definition: CardDefinition,
+    width: number,
+    height: number,
+    pad: number,
+    artH: number,
+    compact: boolean,
+  ): Phaser.GameObjects.GameObject[] {
+    const display = this.displayCard(definition);
+    const edgeColor = RARITY_COLOR[display.rarity] ?? COLOR.accent;
+    const left = -width / 2;
+    const top = -height / 2;
+    const innerW = width - pad * 2;
+    const innerLeft = left + pad;
+
+    const panelBg = this.scene.add.graphics();
+    drawGlassPanel(panelBg, left, top, width, height, {
+      radius: 12,
+      fill: UI_SURFACE.glassDark,
+      fillAlpha: 0.94,
+      border: edgeColor,
+      borderAlpha: 0.92,
+      borderWidth: 2,
+      corners: true,
+      cornerColor: edgeColor,
+      cornerLength: 9,
+    });
+
+    const items: Phaser.GameObjects.GameObject[] = [panelBg];
+    let y = top + pad;
+
+    // Header: Cost Gem + Card Title + Type/Piece/Rarity subtitle
+    const gemR = compact ? 13 : 16;
+    const gemX = innerLeft + gemR;
+    const gemY = y + gemR + 1;
+    const headerGfx = this.scene.add.graphics();
+    headerGfx.fillStyle(UI_SURFACE.manaFill, 1);
+    headerGfx.fillCircle(gemX, gemY, gemR);
+    headerGfx.lineStyle(1.5, 0xe4f5ff, 0.95);
+    headerGfx.strokeCircle(gemX, gemY, gemR);
+    items.push(headerGfx);
+
+    const costText = this.scene.add
+      .text(gemX, gemY, `${display.cost}`, {
+        fontFamily: FONT_NUM,
+        fontSize: `${compact ? 14 : 17}px`,
+        color: "#ffffff",
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5);
+    items.push(costText);
+
+    const titleX = gemX + gemR + 10;
+    const maxTitleW = innerLeft + innerW - titleX;
+    const titleSize = compact ? 15 : 18;
+    const titleText = this.scene.add
+      .text(titleX, y + 1, display.name, {
+        fontFamily: FONT_TITLE,
+        fontSize: `${titleSize}px`,
+        color: "#f7efe0",
+        fontStyle: "bold",
+      })
+      .setOrigin(0, 0);
+    this.fitTextToWidth(titleText, maxTitleW, titleSize, 12);
+
+    const subtitleText = this.scene.add
+      .text(titleX, y + (compact ? 19 : 22), this.typeLine(display), {
+        fontFamily: FONT_UI,
+        fontSize: `${compact ? 10 : 11}px`,
+        color: TEXT_COLOR.muted,
+      })
+      .setOrigin(0, 0);
+    items.push(titleText, subtitleText);
+
+    y += Math.max(gemR * 2 + 6, compact ? 34 : 40);
+
+    // 16:10 Rounded Cover Art Window
+    const artGfx = this.scene.add.graphics();
+    artGfx.fillStyle(0x080b11, 1);
+    artGfx.fillRoundedRect(innerLeft, y, innerW, artH, 8);
+    artGfx.lineStyle(1.2, UI_SURFACE.borderSoft, 0.85);
+    artGfx.strokeRoundedRect(innerLeft, y, innerW, artH, 8);
+    items.push(artGfx);
+
+    const artTexKey = ensureRoundedRectArtTexture(
+      this.scene,
+      definition.cardId,
+      Math.max(180, innerW),
+      Math.max(96, artH),
+      8,
+      0.32,
+    );
+    if (artTexKey) {
+      const art = this.scene.add.image(innerLeft + innerW / 2, y + artH / 2, artTexKey);
+      art.setDisplaySize(innerW - 2, artH - 2);
+      items.push(art);
+    }
+
+    y += artH + (compact ? 6 : 9);
+
+    // Stat Badges Row (for Genju: crimson ATK & emerald HP pills + rarity pill)
+    const statRowH = compact ? 22 : 24;
+    if (display.type === "genju") {
+      const badgeW = compact ? 66 : 78;
+      const pillGfx = this.scene.add.graphics();
+      pillGfx.fillStyle(UI_SURFACE.atkFill, 0.96);
+      pillGfx.fillRoundedRect(innerLeft, y, badgeW, statRowH, 6);
+      pillGfx.lineStyle(1, 0xf2e3b3, 0.68);
+      pillGfx.strokeRoundedRect(innerLeft, y, badgeW, statRowH, 6);
+
+      const hpX = innerLeft + badgeW + 8;
+      pillGfx.fillStyle(UI_SURFACE.hpFill, 0.96);
+      pillGfx.fillRoundedRect(hpX, y, badgeW, statRowH, 6);
+      pillGfx.lineStyle(1, 0xf2e3b3, 0.68);
+      pillGfx.strokeRoundedRect(hpX, y, badgeW, statRowH, 6);
+      items.push(pillGfx);
+
+      const atkLabel = this.scene.add
+        .text(innerLeft + badgeW / 2, y + statRowH / 2, `ATK ${display.attack ?? 0}`, {
+          fontFamily: FONT_UI,
+          fontSize: `${compact ? 11 : 12}px`,
+          color: "#ffffff",
+          fontStyle: "bold",
+        })
+        .setOrigin(0.5);
+      const hpLabel = this.scene.add
+        .text(hpX + badgeW / 2, y + statRowH / 2, `HP ${display.health ?? 0}`, {
+          fontFamily: FONT_UI,
+          fontSize: `${compact ? 11 : 12}px`,
+          color: "#e8fff0",
+          fontStyle: "bold",
+        })
+        .setOrigin(0.5);
+      items.push(atkLabel, hpLabel);
+      y += statRowH + (compact ? 6 : 9);
+    }
+
+    // Readable Rules Box filling remaining height cleanly
+    const boxBottom = top + height - pad;
+    const rulesH = Math.max(54, boxBottom - y);
+    const rulesGfx = this.scene.add.graphics();
+    rulesGfx.fillStyle(0x131a27, 0.92);
+    rulesGfx.fillRoundedRect(innerLeft, y, innerW, rulesH, 8);
+    rulesGfx.lineStyle(1, UI_SURFACE.borderSoft, 0.72);
+    rulesGfx.strokeRoundedRect(innerLeft, y, innerW, rulesH, 8);
+    items.push(rulesGfx);
+
+    const boxPad = compact ? 7 : 10;
+    const summaryText = this.buildReadableSummary(display, compact);
+    const initFontSize = compact ? 11.5 : 13.5;
+    const rulesLabel = this.scene.add
+      .text(innerLeft + boxPad, y + boxPad, "", {
+        fontFamily: FONT_UI,
+        fontSize: `${initFontSize}px`,
+        color: TEXT_COLOR.ink,
+        lineSpacing: compact ? 3 : 5,
+      })
+      .setOrigin(0, 0);
+    this.fitJaTextToBox(
+      rulesLabel,
+      summaryText,
+      innerW - boxPad * 2,
+      rulesH - boxPad * 2,
+      initFontSize,
+      10,
+    );
+    items.push(rulesLabel);
+
+    return items;
   }
 
   private layoutModal(definition: CardDefinition): void {
@@ -194,254 +360,249 @@ export class CardZoomOverlay {
       this.scrim.input.hitArea.setSize(screenWidth, screenHeight);
     }
 
-    let width = screenWidth * CARD_WIDTH_FRACTION;
-    let height = width * CARD_RATIO;
-    const maxHeight = screenHeight * 0.94;
-    if (height > maxHeight) {
-      height = maxHeight;
-      width = height / CARD_RATIO;
-    }
-
     this.card.removeAll(true);
-    this.masks.splice(0).forEach((mask) => mask.destroy());
     const cardX = screenWidth / 2;
     const cardY = screenHeight / 2;
     this.card.setPosition(cardX, cardY);
 
-    const nodes = this.buildCardVisual(definition, width, height, cardX, cardY, this.masks, true);
+    const nodes = this.buildTwoColumnModal(definition, screenWidth, screenHeight);
     this.card.add(nodes);
   }
 
-  private buildCardVisual(
+  private buildTwoColumnModal(
     definition: CardDefinition,
-    width: number,
-    height: number,
-    cardX: number,
-    cardY: number,
-    maskSink: Phaser.GameObjects.Graphics[],
-    interactive: boolean,
+    screenWidth: number,
+    screenHeight: number,
   ): Phaser.GameObjects.GameObject[] {
-    const W = width;
-    const cardTop = -height / 2;
-    const cardLeft = -width / 2;
     const display = this.displayCard(definition);
-    const edgeColor = RARITY_EDGE[display.rarity] ?? RARITY_EDGE.S;
-    const isGenju = display.type === "genju";
+    const edgeColor = RARITY_COLOR[display.rarity] ?? COLOR.accent;
+    const compact = screenHeight < 480;
+
+    const panelW = Math.min(730, screenWidth - 28);
+    const panelH = Math.min(460, screenHeight - 28);
+    const left = -panelW / 2;
+    const top = -panelH / 2;
+    const pad = compact ? 14 : 20;
 
     const frame = this.scene.add.graphics();
-    frame.fillStyle(FRAME_BG, 1);
-    frame.fillRoundedRect(cardLeft, cardTop, width, height, 14);
-    frame.lineStyle(3, edgeColor, 1);
-    frame.strokeRoundedRect(cardLeft, cardTop, width, height, 14);
-    if (interactive) {
-      frame.setInteractive(
-        new Phaser.Geom.Rectangle(cardLeft, cardTop, width, height),
-        Phaser.Geom.Rectangle.Contains,
-      );
-      frame.on("pointerup", this.handleClosePointerUp, this);
-    }
-
-    let y = cardTop + W * 0.04;
-
-    // Title bar (name + cost gem)
-    const titleH = W * 0.13;
-    frame.fillStyle(TITLE_BG, 1);
-    frame.fillRoundedRect(cardLeft + W * 0.03, y, width - W * 0.06, titleH, 8);
-    const title = this.scene.add.text(cardLeft + W * 0.06, y + titleH / 2, display.name, {
-      fontFamily: FONT_TITLE,
-      fontSize: `${Math.round(W * 0.072)}px`,
-      color: TEXT_COLOR.ink,
-      fontStyle: "700",
+    drawGlassPanel(frame, left, top, panelW, panelH, {
+      radius: 14,
+      fill: 0x0d131f,
+      fillAlpha: 0.97,
+      border: edgeColor,
+      borderAlpha: 0.95,
+      borderWidth: 2,
+      corners: true,
+      cornerColor: edgeColor,
+      cornerLength: 12,
     });
-    title.setOrigin(0, 0.5);
-    this.fitTextToWidth(title, W * 0.6, W * 0.072, W * 0.045);
-
-    const costRadius = W * 0.06;
-    const costX = cardLeft + width - W * 0.1;
-    const costY = y + titleH / 2;
-    const costGem = this.scene.add.graphics();
-    costGem.fillStyle(COST_BG, 1);
-    costGem.fillCircle(costX, costY, costRadius);
-    costGem.lineStyle(2, 0xffffff, 0.85);
-    costGem.strokeCircle(costX, costY, costRadius);
-    const cost = this.scene.add.text(costX, costY, `${display.cost}`, {
-      fontFamily: FONT_NUM,
-      fontSize: `${Math.round(W * 0.072)}px`,
-      color: "#ffffff",
-      fontStyle: "700",
-      stroke: "#11151d",
-      strokeThickness: Math.max(2, Math.round(W * 0.007)),
-    });
-    cost.setOrigin(0.5);
-
-    y += titleH + W * 0.03;
-
-    // Art window — 2:3 portrait, art shown in full (contain), no vertical crop.
-    const artX = cardLeft + W * 0.06;
-    const artY = y;
-    const artW = W * 0.88;
-    const artH = artW * 1.5;
-    const artFrame = this.scene.add.graphics();
-    artFrame.fillStyle(ART_BG, 1);
-    artFrame.fillRect(artX, artY, artW, artH);
-    artFrame.lineStyle(2, INNER_BORDER, 1);
-    artFrame.strokeRect(artX, artY, artW, artH);
-    const artObjects = this.createArt(definition, artX, artY, artW, artH, cardX, cardY, maskSink);
-
-    y += artH + W * 0.03;
-
-    // Type line
-    const typeH = W * 0.06;
-    const typeLine = this.scene.add.graphics();
-    typeLine.fillStyle(TITLE_BG, 1);
-    typeLine.fillRect(artX, y, artW, typeH);
-    typeLine.lineStyle(1, INNER_BORDER, 1);
-    typeLine.strokeRect(artX, y, artW, typeH);
-    const typeText = this.scene.add.text(artX + W * 0.025, y + typeH / 2, this.typeLine(display), {
-      fontFamily: FONT_BODY,
-      fontSize: `${Math.round(W * 0.037)}px`,
-      color: TEXT_COLOR.muted,
-      fontStyle: "600",
-    });
-    typeText.setOrigin(0, 0.5);
-    this.fitTextToWidth(typeText, artW - W * 0.05, W * 0.037, W * 0.026);
-
-    y += typeH + W * 0.03;
-
-    // Rules box
-    const rulesH = W * 0.42;
-    const rules = this.scene.add.graphics();
-    rules.fillStyle(RULES_BG, 1);
-    rules.fillRoundedRect(artX, y, artW, rulesH, 7);
-    rules.lineStyle(1, INNER_BORDER, 1);
-    rules.strokeRoundedRect(artX, y, artW, rulesH, 7);
-    const textObjects = this.createRulesText(display, artX, y, artW, rulesH, W);
-
-    y += rulesH + W * 0.03;
-
-    // ATK/HP box (genju only)
-    const statObjects = isGenju
-      ? this.createStats(display, cardLeft + width - W * 0.3, y, W * 0.26, W * 0.13, W)
-      : [];
-
-    return [
-      frame,
-      title,
-      costGem,
-      cost,
-      artFrame,
-      ...artObjects,
-      typeLine,
-      typeText,
-      rules,
-      ...textObjects,
-      ...statObjects,
-    ];
-  }
-
-  private createArt(
-    definition: CardDefinition,
-    artX: number,
-    artY: number,
-    artW: number,
-    artH: number,
-    cardX: number,
-    cardY: number,
-    maskSink: Phaser.GameObjects.Graphics[],
-  ): Phaser.GameObjects.GameObject[] {
-    if (!this.scene.textures.exists(definition.cardId)) {
-      const noArt = this.scene.add.text(artX + artW / 2, artY + artH / 2, "No Art", {
-        fontFamily: FONT_BODY,
-        fontSize: `${Math.round(artW * 0.08)}px`,
-        color: TEXT_COLOR.muted,
-      });
-      noArt.setOrigin(0.5);
-      return [noArt];
-    }
-
-    const art = this.scene.add.image(artX + artW / 2, artY + artH / 2, definition.cardId);
-    art.setScale(Math.min(artW / art.width, artH / art.height));
-    const maskShape = this.scene.add.graphics();
-    maskShape.fillStyle(0xffffff, 1);
-    maskShape.fillRect(cardX + artX, cardY + artY, artW, artH);
-    maskShape.setVisible(false);
-    art.setMask(maskShape.createGeometryMask());
-    maskSink.push(maskShape);
-    return [art];
-  }
-
-  private createRulesText(
-    display: DisplayCard,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    cardWidth: number,
-  ): Phaser.GameObjects.GameObject[] {
-    const pad = cardWidth * 0.028;
-    const textWidth = width - pad * 2;
-    const rules = this.scene.add.text(x + pad, y + pad, "", {
-      fontFamily: FONT_BODY,
-      fontSize: `${Math.round(cardWidth * 0.045)}px`,
-      color: TEXT_COLOR.ink,
-      lineSpacing: 3,
-    });
-    rules.setOrigin(0, 0);
-    this.fitJaTextToBox(rules, display.rulesText || "", textWidth, height - pad * 2, cardWidth * 0.045, cardWidth * 0.03);
-
-    const objects: Phaser.GameObjects.GameObject[] = [rules];
-    const remaining = height - pad * 2 - rules.height - pad * 0.7;
-    if (display.flavorText && remaining > cardWidth * 0.09) {
-      const flavor = this.scene.add.text(x + pad, y + pad + rules.height + pad * 0.7, "", {
-        fontFamily: FONT_BODY,
-        fontSize: `${Math.round(cardWidth * 0.03)}px`,
-        color: TEXT_COLOR.muted,
-        fontStyle: "italic",
-        lineSpacing: 2,
-      });
-      flavor.setOrigin(0, 0);
-      this.fitJaTextToBox(flavor, display.flavorText, textWidth, remaining, cardWidth * 0.03, cardWidth * 0.024);
-      objects.push(flavor);
-    }
-    return objects;
-  }
-
-  private createStats(
-    display: DisplayCard,
-    statX: number,
-    statY: number,
-    statW: number,
-    statH: number,
-    cardWidth: number,
-  ): Phaser.GameObjects.GameObject[] {
-    const box = this.scene.add.graphics();
-    box.fillStyle(STAT_BG, 1);
-    box.fillRoundedRect(statX, statY, statW, statH, 8);
-    box.lineStyle(2, 0xffffff, 0.7);
-    box.strokeRoundedRect(statX, statY, statW, statH, 8);
-    const stats = this.scene.add.text(
-      statX + statW / 2,
-      statY + statH / 2,
-      `${display.attack ?? 0} / ${display.health ?? 0}`,
-      {
-        fontFamily: FONT_NUM,
-        fontSize: `${Math.round(cardWidth * 0.07)}px`,
-        color: "#ffffff",
-        fontStyle: "700",
-        stroke: "#11151d",
-        strokeThickness: Math.max(2, Math.round(cardWidth * 0.006)),
-      },
+    frame.setInteractive(
+      new Phaser.Geom.Rectangle(left, top, panelW, panelH),
+      Phaser.Geom.Rectangle.Contains,
     );
-    stats.setOrigin(0.5);
-    return [box, stats];
+    frame.on("pointerup", this.handleClosePointerUp, this);
+
+    const items: Phaser.GameObjects.GameObject[] = [frame];
+
+    // Left Column: full 2:3 art showcase (contain inside exact 2:3 frame — zero stretch/crop)
+    const maxArtH = panelH - pad * 2;
+    const maxArtW = Math.floor((panelW - pad * 3) * 0.42);
+    let artH = maxArtH;
+    let artW = Math.floor(artH * (2 / 3));
+    if (artW > maxArtW) {
+      artW = maxArtW;
+      artH = Math.floor(artW * 1.5);
+    }
+    const artX = left + pad;
+    const artY = -artH / 2;
+
+    const artFrameGfx = this.scene.add.graphics();
+    artFrameGfx.fillStyle(0x070a10, 1);
+    artFrameGfx.fillRoundedRect(artX, artY, artW, artH, 10);
+    artFrameGfx.lineStyle(1.5, edgeColor, 0.72);
+    artFrameGfx.strokeRoundedRect(artX, artY, artW, artH, 10);
+    items.push(artFrameGfx);
+
+    if (this.scene.textures.exists(definition.cardId)) {
+      const art = this.scene.add.image(artX + artW / 2, artY + artH / 2, definition.cardId);
+      const scale = Math.min((artW - 4) / art.width, (artH - 4) / art.height);
+      art.setScale(scale);
+      items.push(art);
+    }
+
+    // Right Column: Readable Guild Card Details
+    const colX = artX + artW + pad;
+    const colW = left + panelW - pad - colX;
+    let y = top + pad;
+
+    // Close button top-right
+    const closeSize = 28;
+    const closeX = left + panelW - pad - closeSize / 2;
+    const closeY = y + closeSize / 2;
+    const closeGfx = this.scene.add.graphics();
+    closeGfx.fillStyle(UI_SURFACE.glassMid, 0.95);
+    closeGfx.fillRoundedRect(closeX - closeSize / 2, closeY - closeSize / 2, closeSize, closeSize, 7);
+    closeGfx.lineStyle(1, UI_SURFACE.borderSoft, 0.9);
+    closeGfx.strokeRoundedRect(closeX - closeSize / 2, closeY - closeSize / 2, closeSize, closeSize, 7);
+    const closeTxt = this.scene.add
+      .text(closeX, closeY, "×", {
+        fontFamily: FONT_UI,
+        fontSize: "18px",
+        color: TEXT_COLOR.ink,
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5);
+    items.push(closeGfx, closeTxt);
+
+    // Header: Cost Gem + Card Title
+    const gemR = compact ? 15 : 18;
+    const gemX = colX + gemR;
+    const gemY = y + gemR;
+    const gemGfx = this.scene.add.graphics();
+    gemGfx.fillStyle(UI_SURFACE.manaFill, 1);
+    gemGfx.fillCircle(gemX, gemY, gemR);
+    gemGfx.lineStyle(1.8, 0xe4f5ff, 0.95);
+    gemGfx.strokeCircle(gemX, gemY, gemR);
+    const gemTxt = this.scene.add
+      .text(gemX, gemY, `${display.cost}`, {
+        fontFamily: FONT_NUM,
+        fontSize: `${compact ? 16 : 19}px`,
+        color: "#ffffff",
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5);
+    items.push(gemGfx, gemTxt);
+
+    const titleX = gemX + gemR + 12;
+    const titleMaxW = closeX - closeSize / 2 - 10 - titleX;
+    const titleSize = compact ? 20 : 25;
+    const title = this.scene.add
+      .text(titleX, y + 1, display.name, {
+        fontFamily: FONT_TITLE,
+        fontSize: `${titleSize}px`,
+        color: "#f7efe0",
+        fontStyle: "bold",
+      })
+      .setOrigin(0, 0);
+    this.fitTextToWidth(title, titleMaxW, titleSize, 14);
+
+    const sub = this.scene.add
+      .text(titleX, y + (compact ? 23 : 28), this.typeLine(display), {
+        fontFamily: FONT_UI,
+        fontSize: "12px",
+        color: TEXT_COLOR.muted,
+      })
+      .setOrigin(0, 0);
+    items.push(title, sub);
+
+    y += Math.max(gemR * 2 + 10, compact ? 42 : 52);
+
+    // Stat pills
+    if (display.type === "genju") {
+      const pillH = 26;
+      const badgeW = 86;
+      const pillGfx = this.scene.add.graphics();
+      pillGfx.fillStyle(UI_SURFACE.atkFill, 0.96);
+      pillGfx.fillRoundedRect(colX, y, badgeW, pillH, 7);
+      pillGfx.lineStyle(1, 0xf2e3b3, 0.72);
+      pillGfx.strokeRoundedRect(colX, y, badgeW, pillH, 7);
+
+      pillGfx.fillStyle(UI_SURFACE.hpFill, 0.96);
+      pillGfx.fillRoundedRect(colX + badgeW + 10, y, badgeW, pillH, 7);
+      pillGfx.lineStyle(1, 0xf2e3b3, 0.72);
+      pillGfx.strokeRoundedRect(colX + badgeW + 10, y, badgeW, pillH, 7);
+      items.push(pillGfx);
+
+      items.push(
+        this.scene.add
+          .text(colX + badgeW / 2, y + pillH / 2, `ATK ${display.attack ?? 0}`, {
+            fontFamily: FONT_UI,
+            fontSize: "13px",
+            color: "#ffffff",
+            fontStyle: "bold",
+          })
+          .setOrigin(0.5),
+        this.scene.add
+          .text(colX + badgeW + 10 + badgeW / 2, y + pillH / 2, `HP ${display.health ?? 0}`, {
+            fontFamily: FONT_UI,
+            fontSize: "13px",
+            color: "#e8fff0",
+            fontStyle: "bold",
+          })
+          .setOrigin(0.5),
+      );
+      y += pillH + 12;
+    }
+
+    // Detailed Rules & Flavor Panel
+    const detailsH = Math.max(96, top + panelH - pad - y);
+    const detailGfx = this.scene.add.graphics();
+    detailGfx.fillStyle(0x131b29, 0.9);
+    detailGfx.fillRoundedRect(colX, y, colW, detailsH, 10);
+    detailGfx.lineStyle(1, UI_SURFACE.borderSoft, 0.75);
+    detailGfx.strokeRoundedRect(colX, y, colW, detailsH, 10);
+    items.push(detailGfx);
+
+    const innerPad = compact ? 10 : 14;
+    const sections: string[] = [];
+    if (display.movement) {
+      sections.push(`【移動】${display.movement}`);
+    }
+    if (display.attackRange) {
+      sections.push(`【攻撃】${display.attackRange}`);
+    }
+    if (display.rulesText) {
+      sections.push(`【効果】${display.rulesText}`);
+    }
+    const bodyText = sections.join("\n");
+
+    const rulesObj = this.scene.add
+      .text(colX + innerPad, y + innerPad, "", {
+        fontFamily: FONT_UI,
+        fontSize: "14px",
+        color: TEXT_COLOR.ink,
+        lineSpacing: 5,
+      })
+      .setOrigin(0, 0);
+    const maxRulesH = display.flavorText ? detailsH - innerPad * 2 - 42 : detailsH - innerPad * 2;
+    this.fitJaTextToBox(rulesObj, bodyText, colW - innerPad * 2, Math.max(48, maxRulesH), 14, 11);
+    items.push(rulesObj);
+
+    const remainingH = detailsH - innerPad * 2 - rulesObj.height - 10;
+    if (display.flavorText && remainingH >= 24) {
+      const flavorObj = this.scene.add
+        .text(colX + innerPad, y + innerPad + rulesObj.height + 10, "", {
+          fontFamily: FONT_BODY,
+          fontSize: "12px",
+          color: TEXT_COLOR.muted,
+          fontStyle: "italic",
+          lineSpacing: 3,
+        })
+        .setOrigin(0, 0);
+      this.fitJaTextToBox(flavorObj, display.flavorText, colW - innerPad * 2, remainingH, 12, 10);
+      items.push(flavorObj);
+    }
+
+    return items;
+  }
+
+  private buildReadableSummary(display: DisplayCard, compact: boolean): string {
+    const parts: string[] = [];
+    if (display.movement) {
+      parts.push(`移動: ${display.movement}`);
+    }
+    if (!compact && display.attackRange) {
+      parts.push(`攻撃: ${display.attackRange}`);
+    }
+    if (display.rulesText) {
+      parts.push(`効果: ${display.rulesText}`);
+    }
+    return parts.join("\n");
   }
 
   private displayCard(definition: CardDefinition): DisplayCard {
     const catalog = CARD_BY_ID[definition.cardId] as CardDef | undefined;
     if (catalog) {
-      const abilityNote = catalog.rulesText
-        ? `\n[※能力効果はS5/V2で順次実装]`
-        : "";
       return {
         name: catalog.name,
         cost: catalog.cost,
@@ -450,7 +611,9 @@ export class CardZoomOverlay {
         attack: catalog.attack,
         health: catalog.health,
         piece: catalog.piece,
-        rulesText: `${catalog.rulesText}${abilityNote}`,
+        movement: catalog.movement,
+        attackRange: catalog.attackRange,
+        rulesText: catalog.rulesText,
         flavorText: catalog.flavorText,
       };
     }
@@ -467,19 +630,19 @@ export class CardZoomOverlay {
   }
 
   private typeLine(display: DisplayCard): string {
-    return [TYPE_NAME[display.type] ?? display.type, display.piece, display.rarity]
+    return [TYPE_NAME[display.type] ?? display.type, display.piece, `Rarity ${display.rarity}`]
       .filter(Boolean)
-      .join("・");
+      .join(" ・ ");
   }
 
   private fallbackRules(definition: CardDefinition): string {
     const move = definition.move.options.length === 0
-      ? "移動: なし"
-      : `移動: ${definition.move.options
+      ? "移動なし"
+      : `${definition.move.options
           .map((option) => `${option.dirs} ${option.range}${option.pass ? ` pass ${option.pass}` : ""}`)
           .join(" / ")}`;
-    const attack = `攻撃: ${definition.attackProfile.pattern} ${definition.attackProfile.range}`;
-    return `${move}\n${attack}`;
+    const attack = `${definition.attackProfile.pattern} ${definition.attackProfile.range}`;
+    return `移動: ${move}\n攻撃: ${attack}`;
   }
 
   private fitTextToWidth(

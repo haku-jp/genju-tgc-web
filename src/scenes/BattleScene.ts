@@ -704,7 +704,12 @@ export class BattleScene extends Phaser.Scene {
     if (winner) {
       this.sfx.play(winner === "player" ? "onWin" : "onLose");
       this.bridge?.onBattleEnd?.({ winner, turnNumber: state.turnNumber });
-      this.scene.start("Result", { winner });
+      this.scene.start("Result", {
+        winner,
+        turnNumber: state.turnNumber,
+        playerLife: state.playerLife,
+        enemyLife: state.enemyLife,
+      });
       return true;
     }
     return false;

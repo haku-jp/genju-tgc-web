@@ -20,6 +20,25 @@ export const COLOR = {
   selected: 0xffffff, // selected-unit ring
 } as const;
 
+export const RARITY_COLOR: Record<string, number> = {
+  I: 0xf2e3b3,
+  L: 0xe8c870,
+  R: 0x3da9fc,
+  S: 0x8b97a6,
+};
+
+export const UI_SURFACE = {
+  glassDark: 0x0c111b,
+  glassMid: 0x151e2e,
+  glassLight: 0x1f2d42,
+  borderSoft: 0x354660,
+  borderGold: 0xd4b262,
+  atkFill: 0x8a2434,
+  hpFill: 0x226044,
+  hpDamaged: 0xa63434,
+  manaFill: 0x2684d4,
+} as const;
+
 /** CSS color strings for Phaser text styles. */
 export const TEXT_COLOR = {
   ink: "#e8e0d0",
@@ -40,6 +59,7 @@ export const LAYOUT = {
 } as const;
 
 export const FONT_FAMILY = '"Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", system-ui, sans-serif';
+export const FONT_UI = '"Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", system-ui, sans-serif';
 export const FONT_TITLE = '"Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", Georgia, serif';
 export const FONT_BODY = '"Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", Georgia, serif';
 export const FONT_NUM = 'Georgia, "Times New Roman", serif';

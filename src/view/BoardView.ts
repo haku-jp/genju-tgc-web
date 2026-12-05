@@ -16,7 +16,8 @@ import { BattleAction } from "../core/result";
 import { computeBattleLayout } from "./layout";
 import { UnitView } from "./UnitView";
 import { Vfx } from "./Vfx";
-import { COLOR, FONT_FAMILY, TEXT_COLOR } from "./theme";
+import { COLOR, FONT_FAMILY, TEXT_COLOR, UI_SURFACE } from "./theme";
+import { drawCornerOrnaments } from "./uiPrimitives";
 
 export interface BoardLayout {
   originX: number;
@@ -48,8 +49,10 @@ export class BoardView {
   private unitViews: UnitView[] = [];
   private layout: BoardLayout = { originX: 0, originY: 0, tileSize: 0 };
   private enemyHqTargetBg?: Phaser.GameObjects.Rectangle;
+  private enemyHqPill?: Phaser.GameObjects.Graphics;
   private enemyHqLine?: Phaser.GameObjects.Rectangle;
   private enemyHqLabel?: Phaser.GameObjects.Text;
+  private enemyHqPillBounds = { x: 0, y: 0, width: 152, height: 22 };
 
   constructor(scene: Phaser.Scene, callbacks?: BoardViewCallbacks, vfx?: Vfx) {
     this.scene = scene;
@@ -91,22 +94,43 @@ export class BoardView {
 
   addHighlightGroup(cells: BoardPosition[], color: number): void {
     const { tileSize } = this.layout;
+    const runeSize = tileSize * 0.88;
+    const radius = Math.max(4, Math.min(8, Math.round(tileSize * 0.1)));
+    const cornerLen = Math.max(4, Math.round(runeSize * 0.16));
+
     for (const cell of cells) {
       const center = this.cellCenter(cell);
-      const glow = this.scene.add
-        .rectangle(center.x, center.y, tileSize * 0.85, tileSize * 0.85, color, 0.35)
-        .setStrokeStyle(2, color);
-      this.highlightContainer.add(glow);
+      const x = center.x - runeSize / 2;
+      const y = center.y - runeSize / 2;
+      const g = this.scene.add.graphics();
+      g.fillStyle(color, 0.24);
+      g.fillRoundedRect(x, y, runeSize, runeSize, radius);
+      g.lineStyle(2, color, 0.92);
+      g.strokeRoundedRect(x, y, runeSize, runeSize, radius);
+      drawCornerOrnaments(g, x, y, runeSize, runeSize, cornerLen, 0xffffff, 0.55);
+      this.highlightContainer.add(g);
     }
   }
 
   drawSelectionRing(pos: BoardPosition): void {
     const { tileSize } = this.layout;
     const center = this.cellCenter(pos);
-    const ring = this.scene.add
-      .rectangle(center.x, center.y, tileSize * 0.92, tileSize * 0.92, COLOR.selected, 0)
-      .setStrokeStyle(3, COLOR.selected);
-    this.highlightContainer.add(ring);
+    const ringSize = tileSize * 0.94;
+    const radius = Math.max(5, Math.min(9, Math.round(tileSize * 0.11)));
+    const g = this.scene.add.graphics();
+    g.lineStyle(3, COLOR.selected, 0.96);
+    g.strokeRoundedRect(center.x - ringSize / 2, center.y - ringSize / 2, ringSize, ringSize, radius);
+    drawCornerOrnaments(
+      g,
+      center.x - ringSize / 2,
+      center.y - ringSize / 2,
+      ringSize,
+      ringSize,
+      Math.max(5, Math.round(ringSize * 0.18)),
+      COLOR.hq,
+      0.9,
+    );
+    this.highlightContainer.add(g);
   }
 
   startHighlightPulse(): void {
@@ -135,22 +159,30 @@ export class BoardView {
   }
 
   setEnemyHqTargetable(targetable: boolean): void {
-    if (!this.enemyHqTargetBg || !this.enemyHqLine || !this.enemyHqLabel) {
+    if (!this.enemyHqTargetBg || !this.enemyHqPill || !this.enemyHqLine || !this.enemyHqLabel) {
       return;
     }
+    const { x, y, width, height } = this.enemyHqPillBounds;
+    const left = x - width / 2;
+    const top = y - height / 2;
+    const radius = height / 2;
+    this.enemyHqPill.clear();
+
     if (targetable) {
-      this.enemyHqTargetBg
-        .setFillStyle(COLOR.danger, 0.35)
-        .setStrokeStyle(2, COLOR.hq)
-        .setInteractive({ useHandCursor: true });
-      this.enemyHqLine.setFillStyle(COLOR.danger).setAlpha(1);
+      this.enemyHqPill.fillStyle(0x7c1f2c, 0.94);
+      this.enemyHqPill.fillRoundedRect(left, top, width, height, radius);
+      this.enemyHqPill.lineStyle(2, COLOR.hq, 0.98);
+      this.enemyHqPill.strokeRoundedRect(left, top, width, height, radius);
+      this.enemyHqTargetBg.setInteractive({ useHandCursor: true });
+      this.enemyHqLine.setFillStyle(COLOR.danger).setAlpha(0.95);
       this.enemyHqLabel.setText("敵本陣 [攻撃可]").setColor("#ffffff");
     } else {
-      this.enemyHqTargetBg
-        .setFillStyle(COLOR.panel, 0)
-        .setStrokeStyle(0)
-        .disableInteractive();
-      this.enemyHqLine.setFillStyle(COLOR.hq).setAlpha(0.75);
+      this.enemyHqPill.fillStyle(UI_SURFACE.glassDark, 0.78);
+      this.enemyHqPill.fillRoundedRect(left, top, width, height, radius);
+      this.enemyHqPill.lineStyle(1, UI_SURFACE.borderGold, 0.52);
+      this.enemyHqPill.strokeRoundedRect(left, top, width, height, radius);
+      this.enemyHqTargetBg.disableInteractive();
+      this.enemyHqLine.setFillStyle(COLOR.hq).setAlpha(0.55);
       this.enemyHqLabel.setText("敵本陣").setColor(TEXT_COLOR.hq);
     }
   }
@@ -323,8 +355,12 @@ export class BoardView {
       const bg = this.scene.add.image(width / 2, height / 2, "battlefield-bg");
       const scale = Math.max(width / bg.width, height / bg.height);
       bg.setScale(scale);
-      const veil = this.scene.add.rectangle(0, 0, width, height, 0x080b12, 0.42).setOrigin(0, 0);
-      this.bgContainer.add([bg, veil]);
+      const veil = this.scene.add.rectangle(0, 0, width, height, 0x070a10, 0.24).setOrigin(0, 0);
+      const topShadow = this.scene.add.rectangle(0, 0, width, 64, 0x05070c, 0.42).setOrigin(0, 0);
+      const bottomShadow = this.scene.add
+        .rectangle(0, height - 120, width, 120, 0x05070c, 0.45)
+        .setOrigin(0, 0);
+      this.bgContainer.add([bg, veil, topShadow, bottomShadow]);
     } else {
       const fallbackBg = this.scene.add.rectangle(0, 0, width, height, COLOR.bgDeep).setOrigin(0, 0);
       this.bgContainer.add(fallbackBg);
@@ -336,76 +372,121 @@ export class BoardView {
     const boardW = tileSize * BOARD_COLS;
     const boardH = tileSize * BOARD_ROWS;
     const pad = 6;
+    const frameX = originX - pad;
+    const frameY = originY - pad;
+    const frameW = boardW + pad * 2;
+    const frameH = boardH + pad * 2;
 
-    const dropShadow = this.scene.add
-      .rectangle(originX + boardW / 2, originY + boardH / 2 + 4, boardW + pad * 2 + 4, boardH + pad * 2 + 4, 0x04060a, 0.72);
-    const outerFrame = this.scene.add
-      .rectangle(originX + boardW / 2, originY + boardH / 2, boardW + pad * 2, boardH + pad * 2, 0x0e131d, 0.92)
-      .setStrokeStyle(2, 0x3a465c);
+    const frame = this.scene.add.graphics();
+    // Soft ambient shadow halo over background table
+    frame.fillStyle(0x030509, 0.28);
+    frame.fillRoundedRect(frameX - 3, frameY - 1, frameW + 6, frameH + 8, 12);
 
-    this.container.add([dropShadow, outerFrame]);
+    // Translucent frosted wash letting stone texture show through
+    frame.fillStyle(0x070b12, 0.2);
+    frame.fillRoundedRect(frameX, frameY, frameW, frameH, 10);
+
+    // Refined outer slate rim + inner gilded hairline
+    frame.lineStyle(1.5, 0x6f87a8, 0.44);
+    frame.strokeRoundedRect(frameX, frameY, frameW, frameH, 10);
+    frame.lineStyle(1, COLOR.hq, 0.22);
+    frame.strokeRoundedRect(originX - 2, originY - 2, boardW + 4, boardH + 4, 6);
+
+    drawCornerOrnaments(frame, frameX, frameY, frameW, frameH, 12, COLOR.hq, 0.68);
+    this.container.add(frame);
   }
 
   private drawTiles(state: BattleState): void {
-    const { tileSize } = this.layout;
+    const { originX, originY, tileSize } = this.layout;
+    const boardW = tileSize * BOARD_COLS;
+    const boardH = tileSize * BOARD_ROWS;
+    const grid = this.scene.add.graphics();
 
     for (let row = 0; row < BOARD_ROWS; row++) {
       for (let col = 0; col < BOARD_COLS; col++) {
         const pos = { row, col };
+        const cellX = originX + col * tileSize;
+        const cellY = originY + row * tileSize;
         const center = this.cellCenter(pos);
         const isLight = (row + col) % 2 === 0;
-        const tile = this.scene.add
-          .rectangle(
-            center.x,
-            center.y,
-            tileSize - 2,
-            tileSize - 2,
-            isLight ? COLOR.tileLight : COLOR.tileDark,
-            0.94,
-          )
-          .setStrokeStyle(1, COLOR.tileBorder);
-        const zoneTint =
-          row <= 1 ? COLOR.danger : row >= 4 ? COLOR.accent : undefined;
-        const zoneOverlay =
-          zoneTint === undefined
-            ? undefined
-            : this.scene.add
-                .rectangle(center.x, center.y, tileSize - 2, tileSize - 2, zoneTint)
-                .setAlpha(row === 0 ? 0.1 : 0.06);
 
-        const topHighlight = this.scene.add
-          .rectangle(center.x, center.y - tileSize / 2 + 1, tileSize - 2, 2, COLOR.muted)
-          .setAlpha(0.24);
-        const bottomShadow = this.scene.add
-          .rectangle(center.x, center.y + tileSize / 2 - 1, tileSize - 2, 3, COLOR.bgDeep)
-          .setAlpha(0.6);
+        // Subtle translucent alternating wash (background stone breathes through)
+        grid.fillStyle(isLight ? 0x2c3c56 : 0x0b111c, isLight ? 0.2 : 0.13);
+        grid.fillRect(cellX + 0.5, cellY + 0.5, tileSize - 1, tileSize - 1);
 
-        const items: Phaser.GameObjects.GameObject[] = zoneOverlay
-          ? [tile, zoneOverlay, topHighlight, bottomShadow]
-          : [tile, topHighlight, bottomShadow];
-
-        // Mark row 0 (frontline-backrow HQ strike line) with subtle golden trim.
+        // Soft territory wash (crimson enemy zone, arcane player zone)
         if (row === 0) {
-          const strikeTrim = this.scene.add
-            .rectangle(center.x, center.y - tileSize / 2 + 2, tileSize - 6, 2, COLOR.hq)
-            .setAlpha(0.45);
-          items.push(strikeTrim);
+          grid.fillStyle(0xc84456, 0.13);
+          grid.fillRect(cellX + 0.5, cellY + 0.5, tileSize - 1, tileSize - 1);
+        } else if (row === 1) {
+          grid.fillStyle(0xc84456, 0.06);
+          grid.fillRect(cellX + 0.5, cellY + 0.5, tileSize - 1, tileSize - 1);
+        } else if (row === 4) {
+          grid.fillStyle(COLOR.accent, 0.06);
+          grid.fillRect(cellX + 0.5, cellY + 0.5, tileSize - 1, tileSize - 1);
+        } else if (row === 5) {
+          grid.fillStyle(COLOR.accent, 0.12);
+          grid.fillRect(cellX + 0.5, cellY + 0.5, tileSize - 1, tileSize - 1);
+        }
+
+        // Frontline-backrow HQ strike gold hairline
+        if (row === 0) {
+          grid.lineStyle(1.5, COLOR.hq, 0.55);
+          grid.beginPath();
+          grid.moveTo(cellX + 4, cellY + 2);
+          grid.lineTo(cellX + tileSize - 4, cellY + 2);
+          grid.strokePath();
         }
 
         const occupied = state.units.some((u) => u.position.row === row && u.position.col === col);
         if (this.callbacks && !occupied) {
-          tile.setInteractive();
-          tile.on("pointerup", () => {
+          const hitZone = this.scene.add.rectangle(center.x, center.y, tileSize - 2, tileSize - 2, 0x000000, 0.001);
+          hitZone.setInteractive();
+          hitZone.on("pointerup", () => {
             if (!this.canInteract()) {
               return;
             }
             this.callbacks!.onCellTap(pos);
           });
+          this.container.add(hitZone);
         }
-
-        this.container.add(items);
       }
     }
+
+    // Delicate etched rune hairlines separating the 6x6 cells
+    grid.lineStyle(1, 0xa8bddb, 0.18);
+    for (let col = 1; col < BOARD_COLS; col++) {
+      const gx = originX + col * tileSize;
+      grid.beginPath();
+      grid.moveTo(gx, originY + 1);
+      grid.lineTo(gx, originY + boardH - 1);
+      grid.strokePath();
+    }
+    for (let row = 1; row < BOARD_ROWS; row++) {
+      const gy = originY + row * tileSize;
+      grid.beginPath();
+      grid.moveTo(originX + 1, gy);
+      grid.lineTo(originX + boardW - 1, gy);
+      grid.strokePath();
+    }
+
+    // Warm gold '+' crosshairs at interior intersections
+    grid.lineStyle(1, COLOR.hq, 0.34);
+    const arm = 3;
+    for (let row = 1; row < BOARD_ROWS; row++) {
+      const gy = originY + row * tileSize;
+      for (let col = 1; col < BOARD_COLS; col++) {
+        const gx = originX + col * tileSize;
+        grid.beginPath();
+        grid.moveTo(gx - arm, gy);
+        grid.lineTo(gx + arm, gy);
+        grid.moveTo(gx, gy - arm);
+        grid.lineTo(gx, gy + arm);
+        grid.strokePath();
+      }
+    }
+
+    this.container.addAt(grid, Math.min(1, this.container.length));
   }
 
   private drawHeadquarters(): void {
@@ -414,9 +495,16 @@ export class BoardView {
     const cx = originX + boardW / 2;
     const topY = originY;
     const bottomY = originY + tileSize * BOARD_ROWS;
+    const pillW = Math.min(164, Math.max(118, boardW * 0.42));
+    const pillH = 20;
 
+    this.enemyHqPillBounds = { x: cx, y: topY - 14, width: pillW, height: pillH };
+    this.enemyHqLine = this.scene.add
+      .rectangle(cx, topY - 4, boardW * 0.62, 1.5, COLOR.hq)
+      .setAlpha(0.55);
+    this.enemyHqPill = this.scene.add.graphics();
     this.enemyHqTargetBg = this.scene.add
-      .rectangle(cx, topY - 14, Math.max(148, boardW * 0.56), 20, COLOR.panel, 0);
+      .rectangle(cx, topY - 14, pillW + 8, pillH + 6, 0x000000, 0.001);
     this.enemyHqTargetBg.on("pointerup", () => {
       if (!this.canInteract()) {
         return;
@@ -424,33 +512,42 @@ export class BoardView {
       this.callbacks?.onAttackEnemyHq?.();
     });
 
-    this.enemyHqLine = this.scene.add
-      .rectangle(cx, topY - 6, boardW * 0.52, 3, COLOR.hq)
-      .setAlpha(0.8);
     this.enemyHqLabel = this.scene.add
-      .text(cx, topY - 16, "敵本陣", {
+      .text(cx, topY - 14, "敵本陣", {
         fontFamily: FONT_FAMILY,
-        fontSize: "12px",
+        fontSize: "11px",
         color: TEXT_COLOR.hq,
         fontStyle: "bold",
       })
       .setOrigin(0.5);
+
+    const playerPill = this.scene.add.graphics();
+    const playerPillW = Math.min(132, Math.max(100, boardW * 0.34));
+    const playerPillY = bottomY + 14;
+    playerPill.fillStyle(UI_SURFACE.glassDark, 0.78);
+    playerPill.fillRoundedRect(cx - playerPillW / 2, playerPillY - pillH / 2, playerPillW, pillH, pillH / 2);
+    playerPill.lineStyle(1, COLOR.accent, 0.48);
+    playerPill.strokeRoundedRect(cx - playerPillW / 2, playerPillY - pillH / 2, playerPillW, pillH, pillH / 2);
+
     const playerLine = this.scene.add
-      .rectangle(cx, bottomY + 6, boardW * 0.52, 3, COLOR.hq)
-      .setAlpha(0.8);
+      .rectangle(cx, bottomY + 4, boardW * 0.62, 1.5, COLOR.hq)
+      .setAlpha(0.55);
     const playerLabel = this.scene.add
-      .text(cx, bottomY + 16, "自本陣", {
+      .text(cx, playerPillY, "自本陣", {
         fontFamily: FONT_FAMILY,
-        fontSize: "12px",
+        fontSize: "11px",
         color: TEXT_COLOR.hq,
+        fontStyle: "bold",
       })
       .setOrigin(0.5);
 
     this.container.add([
-      this.enemyHqTargetBg,
       this.enemyHqLine,
+      this.enemyHqPill,
+      this.enemyHqTargetBg,
       this.enemyHqLabel,
       playerLine,
+      playerPill,
       playerLabel,
     ]);
   }

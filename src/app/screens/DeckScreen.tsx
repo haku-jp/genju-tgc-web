@@ -6,7 +6,6 @@ import { useSaveStore } from "../save/store";
 import type { Deck, DeckEntry } from "../save/types";
 import { useAppStore } from "../store";
 import { CardDetailModal, CardPreviewBody, RARITY_BORDER } from "./CardDetailModal";
-import { buttonStyle, screenStyle } from "./styles";
 
 const COPY_LIMIT: Record<Rarity, number> = {
   S: 3,
@@ -20,36 +19,14 @@ const DECK_TOTAL_LIMIT: Partial<Record<Rarity, number>> = {
   L: 3,
 };
 
-const panelStyle: CSSProperties = {
-  minHeight: 0,
-  border: "1px solid #2a3344",
-  borderRadius: 8,
-  background: "#141a24",
-  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.1), 0 14px 30px rgba(0,0,0,0.24)",
-  display: "grid",
-  gridTemplateRows: "auto 1fr",
-  overflow: "hidden",
-};
-
-const iconButtonStyle: CSSProperties = {
-  width: 34,
-  height: 34,
-  border: "1px solid #3da9fc",
-  borderRadius: 6,
-  background: "#0b0e14",
-  color: "#e8e0d0",
-  font: "900 18px system-ui, sans-serif",
-  cursor: "pointer",
-};
-
 const detailButtonStyle: CSSProperties = {
-  height: 30,
-  padding: "0 8px",
-  border: "1px solid #2a3344",
+  height: 28,
+  padding: "0 9px",
+  border: "1px solid rgba(104, 134, 174, 0.5)",
   borderRadius: 6,
-  background: "#141a24",
+  background: "linear-gradient(180deg, #1b2638 0%, #111825 100%)",
   color: "#e8c870",
-  font: "700 11px system-ui, sans-serif",
+  font: "700 11px 'Hiragino Kaku Gothic ProN', 'Yu Gothic', system-ui, sans-serif",
   cursor: "pointer",
 };
 
@@ -88,11 +65,26 @@ export function DeckScreen() {
     hoveredCardId ?? pinnedCardId ?? deck?.cards[0]?.cardId ?? ownedCards[0]?.id ?? null;
   const activePreviewCard = activePreviewId ? CARD_BY_ID[activePreviewId] ?? null : null;
 
+  const manaCurve = useMemo(() => {
+    const buckets = [0, 0, 0, 0, 0, 0, 0]; // 1..6, 7+
+    if (!deck) {
+      return buckets;
+    }
+    for (const entry of deck.cards) {
+      const card = CARD_BY_ID[entry.cardId];
+      if (!card) {
+        continue;
+      }
+      const bucketIdx = Math.max(0, Math.min(6, card.cost - 1));
+      buckets[bucketIdx] += entry.count;
+    }
+    return buckets;
+  }, [deck]);
+
   const updateCards = (nextCards: DeckEntry[]) => {
     if (!deck) {
       return;
     }
-
     setDeckCards(deck.id, normalizeEntries(nextCards));
   };
 
@@ -100,7 +92,6 @@ export function DeckScreen() {
     if (!deck) {
       return false;
     }
-
     return canAddToDeck(deck, collection, cardId);
   };
 
@@ -132,11 +123,16 @@ export function DeckScreen() {
   return (
     <section
       style={{
-        ...screenStyle,
-        alignItems: "stretch",
-        justifyContent: "flex-start",
-        gap: 16,
-        padding: 20,
+        position: "relative",
+        width: "100%",
+        height: "100%",
+        background:
+          "radial-gradient(120% 80% at 50% 0%, rgba(232,200,112,0.07), rgba(11,14,20,0) 55%), #0b0e14",
+        color: "#e8e0d0",
+        display: "flex",
+        flexDirection: "column",
+        gap: 14,
+        padding: 18,
         boxSizing: "border-box",
         overflow: "hidden",
       }}
@@ -146,23 +142,33 @@ export function DeckScreen() {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 16,
+          gap: 14,
           flexWrap: "wrap",
         }}
       >
-        <div style={{ display: "grid", gap: 6 }}>
+        <div style={{ display: "grid", gap: 5 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <h1 style={{ margin: 0, fontSize: 32, lineHeight: 1.1 }}>デッキ構築</h1>
+            <h1
+              style={{
+                margin: 0,
+                fontFamily: '"Hiragino Mincho ProN", "Yu Mincho", Georgia, serif',
+                fontSize: 28,
+                lineHeight: 1.1,
+                color: "#f7efe0",
+              }}
+            >
+              デッキ構築
+            </h1>
             {deck && (
               <span
                 style={{
-                  border: "1px solid #2a3344",
+                  border: "1px solid rgba(68, 86, 114, 0.7)",
                   borderRadius: 999,
-                  background: "#0b0e14",
-                  padding: "5px 10px",
-                  color: "#8b97a6",
+                  background: "rgba(12, 17, 27, 0.85)",
+                  padding: "4px 12px",
+                  color: "#a7b4c4",
                   fontSize: 13,
-                  fontWeight: 800,
+                  fontWeight: 700,
                 }}
               >
                 {deck.name}
@@ -174,13 +180,13 @@ export function DeckScreen() {
             {validation && (
               <span
                 style={{
-                  border: `1px solid ${validation.ok ? "#2f6f4f" : "#c75050"}`,
+                  border: `1px solid ${validation.ok ? "#3ea36e" : "#d65d5d"}`,
                   borderRadius: 999,
-                  background: validation.ok ? "rgba(47,111,79,0.22)" : "rgba(199,80,80,0.16)",
+                  background: validation.ok ? "rgba(47,111,79,0.24)" : "rgba(199,80,80,0.18)",
                   color: validation.ok ? "#9fe6b0" : "#ffb1a8",
-                  padding: "5px 10px",
-                  fontSize: 13,
-                  fontWeight: 900,
+                  padding: "4px 11px",
+                  fontSize: 12,
+                  fontWeight: 800,
                 }}
               >
                 {validation.ok ? "有効" : "無効"}
@@ -203,23 +209,15 @@ export function DeckScreen() {
             </ul>
           )}
         </div>
-        <button style={buttonStyle} onClick={() => setScreen("lobby")}>
+        <button type="button" className="g-btn" onClick={() => setScreen("lobby")}>
           ロビーへ戻る
         </button>
       </header>
 
-      <div
-        style={{
-          minHeight: 0,
-          flex: 1,
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(260px, 100%), 1fr))",
-          gap: 14,
-          overflow: "hidden",
-        }}
-      >
+      <div className="g-deck-grid">
         <DeckPane
           deck={deck}
+          manaCurve={manaCurve}
           activeCardId={activePreviewCard?.id ?? null}
           canAddCard={canAddCard}
           onAdd={addCard}
@@ -252,6 +250,7 @@ export function DeckScreen() {
 
 function DeckPane({
   deck,
+  manaCurve,
   activeCardId,
   canAddCard,
   onAdd,
@@ -260,6 +259,7 @@ function DeckPane({
   onPreview,
 }: {
   deck: Deck | null;
+  manaCurve: number[];
   activeCardId: string | null;
   canAddCard(cardId: string): boolean;
   onAdd(cardId: string): void;
@@ -267,9 +267,62 @@ function DeckPane({
   onHover(cardId: string | null): void;
   onPreview(card: CardDef): void;
 }) {
+  const maxBucket = Math.max(1, ...manaCurve);
+
   return (
-    <section style={panelStyle}>
+    <section
+      className="g-panel"
+      style={{ minHeight: 0, display: "grid", gridTemplateRows: "auto auto 1fr", overflow: "hidden" }}
+    >
       <PanelHeader title="デッキ" subtitle="編集中の30枚（ホバーでプレビュー）" />
+
+      {/* Compact Mana Curve Strip */}
+      <div
+        style={{
+          padding: "8px 14px",
+          borderBottom: "1px solid rgba(53, 70, 96, 0.55)",
+          background: "rgba(10, 14, 22, 0.55)",
+          display: "grid",
+          gridTemplateColumns: "repeat(7, 1fr)",
+          gap: 6,
+          alignItems: "end",
+        }}
+      >
+        {manaCurve.map((count, idx) => {
+          const pct = Math.round((count / maxBucket) * 100);
+          return (
+            <div key={idx} style={{ display: "grid", justifyItems: "center", gap: 2 }}>
+              <span style={{ fontSize: 10, color: count > 0 ? "#9fe6b0" : "#5e6c80", fontWeight: 700 }}>
+                {count}
+              </span>
+              <div
+                style={{
+                  width: "100%",
+                  height: 22,
+                  borderRadius: 4,
+                  background: "rgba(21, 30, 46, 0.9)",
+                  display: "flex",
+                  alignItems: "flex-end",
+                  overflow: "hidden",
+                }}
+              >
+                <div
+                  style={{
+                    width: "100%",
+                    height: `${count > 0 ? Math.max(18, pct) : 0}%`,
+                    background: "linear-gradient(180deg, #52b8ff 0%, #2674bc 100%)",
+                    borderRadius: 3,
+                  }}
+                />
+              </div>
+              <span style={{ fontSize: 10, color: "#8b97a6", fontWeight: 700 }}>
+                {idx === 6 ? "7+" : idx + 1}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+
       <div style={{ minHeight: 0, overflowY: "auto", padding: 12, display: "grid", gap: 8, alignContent: "start" }}>
         {!deck || deck.cards.length === 0 ? (
           <p style={{ margin: 0, color: "#8b97a6", fontSize: 14 }}>コレクションからカードを追加してください。</p>
@@ -289,14 +342,15 @@ function DeckPane({
                 onFocus={() => onHover(card.id)}
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "38px 1fr auto auto auto auto",
+                  gridTemplateColumns: "32px 1fr auto auto auto auto",
                   alignItems: "center",
                   gap: 6,
-                  minHeight: 48,
+                  minHeight: 46,
                   border: `1px solid ${isHighlighted ? "#e8c870" : RARITY_BORDER[card.rarity]}`,
-                  borderRadius: 7,
-                  background: isHighlighted ? "#182130" : "#0b0e14",
-                  padding: 7,
+                  borderRadius: 9,
+                  background: isHighlighted ? "#182234" : "#0c111b",
+                  padding: "6px 8px",
+                  transition: "border-color 120ms ease, background 120ms ease",
                 }}
               >
                 <CostBadge cost={card.cost} />
@@ -310,7 +364,7 @@ function DeckPane({
                     border: "none",
                     padding: 0,
                     textAlign: "left",
-                    color: "#e8e0d0",
+                    color: "#f7efe0",
                     cursor: "pointer",
                   }}
                 >
@@ -327,8 +381,9 @@ function DeckPane({
                   </div>
                   <div style={{ color: "#8b97a6", fontSize: 11 }}>
                     {card.rarity}
+                    {card.type === "genju" ? ` ・ ${card.attack}/${card.health}` : ""}
                     {!isCardImplementedInBattle(card.id) && (
-                      <span style={{ color: "#e8c870", marginLeft: 6 }}>※魔術はS5/V2対応</span>
+                      <span style={{ color: "#e8c870", marginLeft: 6 }}>※効果準備中</span>
                     )}
                   </div>
                 </button>
@@ -340,8 +395,10 @@ function DeckPane({
                 >
                   詳細
                 </button>
-                <strong style={{ color: "#e8c870", minWidth: 28, textAlign: "right" }}>x{entry.count}</strong>
-                <SmallButton label="－" title={`${card.name}を1枚減らす`} onClick={() => onRemove(entry.cardId)} />
+                <strong style={{ color: "#e8c870", minWidth: 26, textAlign: "right", fontSize: 13 }}>
+                  x{entry.count}
+                </strong>
+                <SmallButton label="−" title={`${card.name}を1枚減らす`} onClick={() => onRemove(entry.cardId)} />
                 <SmallButton
                   label="＋"
                   title={`${card.name}を1枚増やす`}
@@ -375,7 +432,10 @@ function CollectionPane({
   onPreview(card: CardDef): void;
 }) {
   return (
-    <section style={panelStyle}>
+    <section
+      className="g-panel"
+      style={{ minHeight: 0, display: "grid", gridTemplateRows: "auto 1fr", overflow: "hidden" }}
+    >
       <PanelHeader title="コレクション" subtitle="クリックで追加・詳細で拡大" />
       <div
         style={{
@@ -383,7 +443,7 @@ function CollectionPane({
           overflowY: "auto",
           padding: 12,
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))",
           gap: 10,
           alignContent: "start",
         }}
@@ -395,19 +455,20 @@ function CollectionPane({
           return (
             <div
               key={card.id}
+              className="g-card-tile"
               onMouseEnter={() => onHover(card.id)}
               onMouseLeave={() => onHover(null)}
               style={{
                 position: "relative",
                 border: `1px solid ${isHighlighted ? "#e8c870" : RARITY_BORDER[card.rarity]}`,
-                borderRadius: 8,
-                background: isHighlighted ? "#182130" : "#0b0e14",
+                borderRadius: 10,
+                background: isHighlighted ? "#182234" : "#0c111b",
                 display: "grid",
                 gridTemplateColumns: "1fr auto",
                 alignItems: "center",
-                gap: 6,
-                padding: 8,
-                minHeight: 78,
+                gap: 8,
+                padding: 9,
+                minHeight: 80,
               }}
             >
               <button
@@ -421,37 +482,42 @@ function CollectionPane({
                   padding: 0,
                   color: "#e8e0d0",
                   cursor: canAdd ? "pointer" : "not-allowed",
-                  opacity: canAdd ? 1 : 0.5,
+                  opacity: canAdd ? 1 : 0.48,
                   display: "grid",
-                  gridTemplateColumns: "48px 1fr",
+                  gridTemplateColumns: "52px 1fr",
                   alignItems: "center",
-                  gap: 8,
+                  gap: 10,
                   textAlign: "left",
                   minWidth: 0,
                 }}
               >
                 <CardThumb card={card} />
-                <div style={{ minWidth: 0, display: "grid", gap: 3 }}>
+                <div style={{ minWidth: 0, display: "grid", gap: 4 }}>
                   <div
                     style={{
+                      fontSize: 14,
+                      fontWeight: 800,
+                      color: "#f7efe0",
+                      lineHeight: 1.25,
+                      whiteSpace: "nowrap",
                       overflow: "hidden",
                       textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      fontSize: 13,
-                      fontWeight: 900,
                     }}
                   >
                     {card.name}
                   </div>
-                  <div style={{ color: "#8b97a6", fontSize: 11 }}>
-                    Cost {card.cost} / 所持 {collection[card.id] ?? 0}
-                    {!isCardImplementedInBattle(card.id) && (
-                      <span style={{ color: "#e8c870", marginLeft: 4 }}>※S5/V2</span>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5, alignItems: "center", fontSize: 11 }}>
+                    <span style={{ color: "#6cc2ff", fontWeight: 700 }}>Cost {card.cost}</span>
+                    {card.type === "genju" && (
+                      <span style={{ color: "#9fe6b0", fontWeight: 700 }}>
+                        {card.attack}/{card.health}
+                      </span>
                     )}
+                    <span style={{ color: "#8b97a6" }}>所持 {collection[card.id] ?? 0}</span>
                   </div>
                 </div>
               </button>
-              <div style={{ display: "grid", gap: 4, justifyItems: "end" }}>
+              <div style={{ display: "grid", gap: 5, justifyItems: "end" }}>
                 <button
                   type="button"
                   style={detailButtonStyle}
@@ -463,9 +529,10 @@ function CollectionPane({
                 <span
                   aria-hidden="true"
                   style={{
-                    color: canAdd ? "#3da9fc" : "#515d6d",
+                    color: canAdd ? "#52b8ff" : "#4b586a",
                     fontWeight: 900,
-                    fontSize: 15,
+                    fontSize: 16,
+                    lineHeight: 1,
                   }}
                 >
                   ＋
@@ -481,9 +548,13 @@ function CollectionPane({
 
 function PreviewPane({ card, onOpenModal }: { card: CardDef | null; onOpenModal(): void }) {
   return (
-    <section style={panelStyle} aria-label="カードプレビュー">
+    <section
+      className="g-panel"
+      style={{ minHeight: 0, display: "grid", gridTemplateRows: "auto 1fr", overflow: "hidden" }}
+      aria-label="カードプレビュー"
+    >
       <PanelHeader title="カードプレビュー" subtitle={card ? card.name : "未選択"} />
-      <div style={{ minHeight: 0, overflowY: "auto", padding: 12, display: "grid", gap: 12, alignContent: "start" }}>
+      <div style={{ minHeight: 0, overflowY: "auto", padding: 14, display: "grid", gap: 14, alignContent: "start" }}>
         {!card ? (
           <p style={{ margin: 0, color: "#8b97a6", fontSize: 14 }}>
             カードにカーソルを合わせるか「詳細」を押すとここに表示されます。
@@ -495,26 +566,67 @@ function PreviewPane({ card, onOpenModal }: { card: CardDef | null; onOpenModal(
               onClick={onOpenModal}
               title="クリックで拡大表示"
               style={{
+                position: "relative",
                 border: `2px solid ${RARITY_BORDER[card.rarity]}`,
-                borderRadius: 8,
-                background: "#0b0e14",
-                padding: 4,
+                borderRadius: 11,
+                background: "#090d14",
+                padding: 0,
                 cursor: "pointer",
-                height: 240,
+                height: 220,
                 display: "grid",
                 placeItems: "center",
                 overflow: "hidden",
               }}
             >
               {card.art ? (
-                <img
-                  src={card.art}
-                  alt={card.name}
-                  style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
-                />
+                <>
+                  <img
+                    src={card.art}
+                    alt=""
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      filter: "blur(14px) brightness(0.55)",
+                      transform: "scale(1.12)",
+                    }}
+                  />
+                  <img
+                    src={card.fullArt ?? card.art}
+                    alt={card.name}
+                    style={{
+                      position: "relative",
+                      zIndex: 1,
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "contain",
+                      display: "block",
+                    }}
+                  />
+                </>
               ) : (
                 <span style={{ color: "#8b97a6", fontSize: 14, fontWeight: 800 }}>No Art</span>
               )}
+              <span
+                style={{
+                  position: "absolute",
+                  right: 8,
+                  bottom: 8,
+                  zIndex: 2,
+                  padding: "3px 9px",
+                  borderRadius: 999,
+                  background: "rgba(10, 14, 22, 0.8)",
+                  border: "1px solid rgba(232, 200, 112, 0.45)",
+                  color: "#e8e0d0",
+                  fontSize: 11,
+                  fontWeight: 700,
+                }}
+              >
+                拡大表示
+              </span>
             </button>
             <CardPreviewBody card={card} compact />
           </>
@@ -528,7 +640,7 @@ function PanelHeader({ title, subtitle }: { title: string; subtitle: string }) {
   return (
     <header
       style={{
-        borderBottom: "1px solid #2a3344",
+        borderBottom: "1px solid rgba(58, 76, 104, 0.65)",
         padding: "10px 14px",
         display: "flex",
         alignItems: "baseline",
@@ -536,8 +648,8 @@ function PanelHeader({ title, subtitle }: { title: string; subtitle: string }) {
         gap: 10,
       }}
     >
-      <h2 style={{ margin: 0, fontSize: 17, lineHeight: 1.2 }}>{title}</h2>
-      <span style={{ color: "#8b97a6", fontSize: 11, fontWeight: 800 }}>{subtitle}</span>
+      <h2 style={{ margin: 0, fontSize: 16, lineHeight: 1.2, color: "#f7efe0" }}>{title}</h2>
+      <span style={{ color: "#8b97a6", fontSize: 11, fontWeight: 700 }}>{subtitle}</span>
     </header>
   );
 }
@@ -546,14 +658,16 @@ function CostBadge({ cost }: { cost: number }) {
   return (
     <span
       style={{
-        width: 30,
-        height: 30,
+        width: 28,
+        height: 28,
         borderRadius: 999,
-        background: "#3da9fc",
+        border: "1px solid rgba(228, 245, 255, 0.85)",
+        background: "#2684d4",
         color: "#ffffff",
         display: "grid",
         placeItems: "center",
-        fontSize: 15,
+        fontFamily: 'Georgia, "Times New Roman", serif',
+        fontSize: 14,
         fontWeight: 900,
         boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
       }}
@@ -567,10 +681,10 @@ function CardThumb({ card }: { card: CardDef }) {
   return (
     <div
       style={{
-        width: 48,
-        height: 58,
-        border: "1px solid #2a3344",
-        borderRadius: 5,
+        width: 52,
+        height: 64,
+        border: "1px solid #354660",
+        borderRadius: 6,
         background: "#141a24",
         overflow: "hidden",
         display: "grid",
@@ -578,7 +692,11 @@ function CardThumb({ card }: { card: CardDef }) {
       }}
     >
       {card.art ? (
-        <img src={card.art} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+        <img
+          src={card.art}
+          alt=""
+          style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 30%", display: "block" }}
+        />
       ) : (
         <span style={{ color: "#8b97a6", fontSize: 10, fontWeight: 800 }}>No Art</span>
       )}
@@ -600,15 +718,11 @@ function SmallButton({
   return (
     <button
       type="button"
+      className="g-btn g-btn--icon"
       title={title}
       aria-label={title}
       disabled={disabled}
       onClick={onClick}
-      style={{
-        ...iconButtonStyle,
-        opacity: disabled ? 0.42 : 1,
-        cursor: disabled ? "not-allowed" : "pointer",
-      }}
     >
       {label}
     </button>

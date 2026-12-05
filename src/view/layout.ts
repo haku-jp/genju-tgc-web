@@ -108,16 +108,16 @@ export function computeBattleLayout(width: number, height: number): BattleZoneLa
   const originX = Math.round(boardArea.x + (boardArea.width - boardW) / 2);
   const originY = Math.round(boardArea.y + (boardArea.height - boardH) / 2);
 
-  // Size cards to fit inside handShelf even when fanned by maxFanAngleDeg.
-  const maxCardHeightInShelf = Math.max(56, (handShelf.height - 14) * 0.86);
+  // Size cards to fit inside handShelf even when fanned by maxFanAngleDeg (including bottom tilt).
+  const maxCardHeightInShelf = Math.max(52, (handShelf.height - 16) * 0.78);
   const maxCardWidthFromShelf = maxCardHeightInShelf / HAND_LAYOUT.cardRatio;
-  const preferredCardWidth = clamp(safeW * 0.085, 58, 128);
+  const preferredCardWidth = clamp(safeW * 0.082, 56, 120);
   const cardWidth = Math.floor(Math.min(preferredCardWidth, maxCardWidthFromShelf));
   const cardHeight = Math.floor(cardWidth * HAND_LAYOUT.cardRatio);
-  const radius = handShelf.height * 2.1;
-  const safeBottom = 6;
+  const radius = handShelf.height * 3.2;
+  const safeBottom = Math.max(14, Math.round(handShelf.height * 0.13));
   const centerCardY = Math.max(
-    handShelf.y + cardHeight / 2 + 8,
+    handShelf.y + cardHeight / 2 + 6,
     safeH - safeBottom - cardHeight / 2,
   );
   const pivotX = safeW / 2;

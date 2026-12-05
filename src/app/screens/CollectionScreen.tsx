@@ -1,25 +1,39 @@
-import { useState } from "react";
-import { CARDS, type CardDef } from "../../data/cards";
+import { useMemo, useState } from "react";
+import { CARDS, type CardDef, type CardType } from "../../data/cards";
 import { useAppStore } from "../store";
 import { CardDetailModal, RARITY_BORDER, TYPE_BAND, TYPE_LABEL } from "./CardDetailModal";
-import { buttonStyle, screenStyle } from "./styles";
 
-const text = {
-  title: "\u30b3\u30ec\u30af\u30b7\u30e7\u30f3\uff08\u56f3\u9451\uff09",
-  backToLobby: "\u30ed\u30d3\u30fc\u3078\u623b\u308b",
-};
+type TypeFilter = "all" | CardType;
+
+const FILTERS: { id: TypeFilter; label: string }[] = [
+  { id: "all", label: "すべて" },
+  { id: "genju", label: "幻獣" },
+  { id: "spell", label: "魔術" },
+  { id: "equip", label: "装備" },
+];
 
 export function CollectionScreen() {
   const setScreen = useAppStore((state) => state.setScreen);
+  const [filter, setFilter] = useState<TypeFilter>("all");
   const [selectedCard, setSelectedCard] = useState<CardDef | null>(null);
+
+  const visibleCards = useMemo(
+    () => (filter === "all" ? CARDS : CARDS.filter((c) => c.type === filter)),
+    [filter],
+  );
 
   return (
     <section
       style={{
-        ...screenStyle,
-        alignItems: "stretch",
-        justifyContent: "flex-start",
-        gap: 16,
+        position: "relative",
+        width: "100%",
+        height: "100%",
+        background:
+          "radial-gradient(120% 80% at 50% 0%, rgba(61,169,252,0.08), rgba(11,14,20,0) 55%), #0b0e14",
+        color: "#e8e0d0",
+        display: "flex",
+        flexDirection: "column",
+        gap: 14,
         padding: 20,
         boxSizing: "border-box",
         overflow: "hidden",
@@ -30,26 +44,57 @@ export function CollectionScreen() {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 16,
+          gap: 14,
           flexWrap: "wrap",
         }}
       >
-        <h1 style={{ margin: 0, fontSize: 32, lineHeight: 1.1 }}>{text.title}</h1>
-        <button style={buttonStyle} onClick={() => setScreen("lobby")}>
-          {text.backToLobby}
+        <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+          <h1
+            style={{
+              margin: 0,
+              fontFamily: '"Hiragino Mincho ProN", "Yu Mincho", Georgia, serif',
+              fontSize: 30,
+              lineHeight: 1.1,
+              color: "#f7efe0",
+            }}
+          >
+            コレクション（図鑑）
+          </h1>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            {FILTERS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={`g-tab ${filter === f.id ? "g-tab--active" : ""}`}
+                onClick={() => setFilter(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+            <span style={{ color: "#8b97a6", fontSize: 12, fontWeight: 700, marginLeft: 4 }}>
+              {visibleCards.length}枚
+            </span>
+          </div>
+        </div>
+        <button type="button" className="g-btn" onClick={() => setScreen("lobby")}>
+          ロビーへ戻る
         </button>
       </header>
 
       <div
         style={{
+          flex: 1,
+          minHeight: 0,
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
-          gap: 12,
+          gridTemplateColumns: "repeat(auto-fill, minmax(176px, 1fr))",
+          gridAutoRows: "268px",
+          gap: 14,
           overflowY: "auto",
-          padding: "2px 2px 10px",
+          padding: "4px 4px 12px",
+          alignContent: "start",
         }}
       >
-        {CARDS.map((card) => (
+        {visibleCards.map((card) => (
           <CardTile key={card.id} card={card} onClick={() => setSelectedCard(card)} />
         ))}
       </div>
@@ -68,115 +113,156 @@ function CardTile({ card, onClick }: CardTileProps) {
   return (
     <button
       type="button"
+      className="g-card-tile"
       onClick={onClick}
       style={{
         position: "relative",
         width: "100%",
-        minHeight: 250,
+        height: "100%",
         boxSizing: "border-box",
         border: `2px solid ${RARITY_BORDER[card.rarity]}`,
-        borderRadius: 8,
-        background: "#141a24",
+        borderRadius: 11,
+        background: "linear-gradient(180deg, #161e2e 0%, #0d121d 100%)",
         color: "#e8e0d0",
         padding: 8,
         cursor: "pointer",
         overflow: "hidden",
-        boxShadow: "inset 0 1px 0 rgba(255,255,255,0.14), 0 10px 24px rgba(0,0,0,0.32)",
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-        font: "700 13px system-ui, sans-serif",
+        boxShadow: "inset 0 1px 0 rgba(255,255,255,0.16), 0 10px 24px rgba(0,0,0,0.36)",
+        display: "grid",
+        gridTemplateRows: "minmax(0, 1fr) auto",
+        gap: 7,
+        font: "700 13px 'Hiragino Kaku Gothic ProN', 'Yu Gothic', system-ui, sans-serif",
         textAlign: "left",
       }}
     >
       <div
         style={{
           position: "absolute",
-          top: 8,
-          left: 8,
+          top: 6,
+          left: 6,
           zIndex: 2,
           minWidth: 30,
           height: 30,
           borderRadius: 999,
-          background: "#3da9fc",
+          border: "1.5px solid rgba(228, 245, 255, 0.9)",
+          background: "#2684d4",
           color: "#ffffff",
           display: "grid",
           placeItems: "center",
-          fontSize: 17,
+          fontFamily: 'Georgia, "Times New Roman", serif',
+          fontSize: 16,
           fontWeight: 900,
-          boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
+          boxShadow: "0 3px 10px rgba(0,0,0,0.5)",
         }}
       >
         {card.cost}
       </div>
+
       <div
         style={{
           position: "absolute",
-          top: 9,
+          top: 8,
           right: 8,
           zIndex: 2,
-          padding: "3px 7px",
+          padding: "2px 8px",
           borderRadius: 999,
           background: TYPE_BAND[card.type],
           color: card.type === "equip" ? "#0b0e14" : "#ffffff",
-          fontSize: 12,
-          fontWeight: 900,
+          fontSize: 11,
+          fontWeight: 800,
+          boxShadow: "0 2px 6px rgba(0,0,0,0.45)",
         }}
       >
         {TYPE_LABEL[card.type]}
       </div>
+
       <div
         style={{
+          position: "relative",
           width: "100%",
-          height: 160,
-          minHeight: 160,
-          flex: "0 0 160px",
-          border: "1px solid #2a3344",
-          borderRadius: 5,
-          background: "#141a24",
+          height: "100%",
+          minHeight: 0,
+          border: "1px solid #2e3b52",
+          borderRadius: 7,
+          background: "#090d14",
           overflow: "hidden",
           display: "grid",
           placeItems: "center",
-          boxShadow: "inset 0 1px 0 rgba(255,255,255,0.1)",
         }}
       >
         {card.art ? (
           <img
             src={card.art}
             alt={card.name}
-            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+            style={{
+              position: "absolute",
+              inset: 0,
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              objectPosition: "50% 30%",
+              display: "block",
+            }}
           />
         ) : (
-          <span style={{ color: "#8b97a6", fontSize: 13, letterSpacing: 0 }}>No Art</span>
+          <span style={{ color: "#8b97a6", fontSize: 13 }}>No Art</span>
         )}
       </div>
+
       <div
         style={{
           display: "grid",
-          alignContent: "space-between",
-          gap: 6,
+          gap: 5,
+          padding: "4px 6px",
+          borderRadius: 6,
+          background: "rgba(18, 26, 40, 0.9)",
+          border: "1px solid rgba(212, 178, 98, 0.22)",
         }}
       >
-        <div style={{ color: "#8b97a6", fontSize: 11, fontWeight: 800 }}>{card.rarity}</div>
         <div
           style={{
             lineHeight: 1.25,
             fontSize: 14,
-            color: "#e8e0d0",
+            fontWeight: 800,
+            color: "#f7efe0",
+            whiteSpace: "nowrap",
             overflow: "hidden",
-            display: "-webkit-box",
-            WebkitBoxOrient: "vertical",
-            WebkitLineClamp: 2,
+            textOverflow: "ellipsis",
           }}
         >
           {card.name}
         </div>
-        {card.type === "genju" && (
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, fontSize: 13 }}>
-            <strong>ATK {card.attack}</strong>
-            <strong style={{ color: "#9fe6b0" }}>HP {card.health}</strong>
-          </div>
-        )}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+          <span style={{ color: "#8b97a6", fontSize: 11, fontWeight: 700 }}>
+            {card.piece ?? card.subtype ?? card.rarity}
+          </span>
+          {card.type === "genju" && (
+            <div style={{ display: "flex", gap: 5, fontSize: 12 }}>
+              <span
+                style={{
+                  padding: "1px 6px",
+                  borderRadius: 4,
+                  background: "#8a2434",
+                  border: "1px solid rgba(242,227,179,0.5)",
+                  color: "#ffffff",
+                }}
+              >
+                {card.attack}
+              </span>
+              <span
+                style={{
+                  padding: "1px 6px",
+                  borderRadius: 4,
+                  background: "#226044",
+                  border: "1px solid rgba(242,227,179,0.5)",
+                  color: "#e8fff0",
+                }}
+              >
+                {card.health}
+              </span>
+            </div>
+          )}
+        </div>
       </div>
     </button>
   );

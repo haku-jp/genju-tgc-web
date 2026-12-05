@@ -1,11 +1,14 @@
-// Mana pips/life/turn HUD + CanvasTexture circular commander portraits + SE mute button.
+// Heroic commander medallions, mana pips, turn pill, SE toggle & StyledButton action bar.
 // Pure display + callbacks; BattleScene owns state and decides actions.
 
 import Phaser from "phaser";
 import { BattleState, MAX_MANA_CAP, Owner } from "../core/state";
 import { computeBattleLayout } from "./layout";
 import { ensureCircularPortraitTexture } from "./portraitTexture";
-import { COLOR, FONT_FAMILY, TEXT_COLOR } from "./theme";
+import { COLOR, FONT_NUM, FONT_UI, TEXT_COLOR, UI_SURFACE } from "./theme";
+import { drawGlassPanel, StyledButton } from "./uiPrimitives";
+
+const DEFAULT_MAX_LIFE = 15;
 
 export interface HudCallbacks {
   onEndTurn(): void;
@@ -21,80 +24,90 @@ export interface HudRenderOptions {
   readonly isMuted?: boolean;
 }
 
-interface StatusPanel {
+interface CommanderMedallion {
+  owner: Owner;
   container: Phaser.GameObjects.Container;
-  panelRect: Phaser.GameObjects.Rectangle;
+  hitZone: Phaser.GameObjects.Rectangle;
+  bezelGfx: Phaser.GameObjects.Graphics;
+  hpBadgeGfx: Phaser.GameObjects.Graphics;
+  wingGfx: Phaser.GameObjects.Graphics;
+  hpBarGfx: Phaser.GameObjects.Graphics;
+  flashRingGfx: Phaser.GameObjects.Graphics;
   portraitKey: string;
-  portraitFrame: Phaser.GameObjects.Arc;
-  portraitPlaceholder: Phaser.GameObjects.Arc;
   portraitImage?: Phaser.GameObjects.Image;
   portraitLocalX: number;
   portraitLocalY: number;
   portraitRadius: number;
+  wingX: number;
+  wingW: number;
+  wingH: number;
+  hpBarWidth: number;
+  hpBarY: number;
   tagText: Phaser.GameObjects.Text;
-  hpDot: Phaser.GameObjects.Arc;
+  deckHandText: Phaser.GameObjects.Text;
+  targetableText: Phaser.GameObjects.Text;
   hpText: Phaser.GameObjects.Text;
-  manaDot: Phaser.GameObjects.Arc;
   manaText: Phaser.GameObjects.Text;
   manaPipsContainer: Phaser.GameObjects.Container;
+  isActiveTurn: boolean;
+  isTargetable: boolean;
+  life: number;
+  panelW: number;
+  panelH: number;
 }
 
 export class Hud {
   private readonly scene: Phaser.Scene;
   private readonly container: Phaser.GameObjects.Container;
   private readonly callbacks: HudCallbacks;
-  private readonly topBarBg: Phaser.GameObjects.Rectangle;
+  private readonly topBarBg: Phaser.GameObjects.Graphics;
+  private readonly turnPillGfx: Phaser.GameObjects.Graphics;
+  private readonly turnDot: Phaser.GameObjects.Arc;
   private readonly turnLabel: Phaser.GameObjects.Text;
-  private readonly muteButton: Phaser.GameObjects.Rectangle;
-  private readonly muteLabel: Phaser.GameObjects.Text;
-  private readonly playerPanel: StatusPanel;
-  private readonly enemyPanel: StatusPanel;
-  private readonly endTurnButton: Phaser.GameObjects.Rectangle;
-  private readonly endTurnLabel: Phaser.GameObjects.Text;
-  private readonly attackHqButton: Phaser.GameObjects.Rectangle;
-  private readonly attackHqLabel: Phaser.GameObjects.Text;
+  private readonly muteButton: StyledButton;
+  private readonly playerPanel: CommanderMedallion;
+  private readonly enemyPanel: CommanderMedallion;
+  private readonly endTurnButton: StyledButton;
+  private readonly attackHqButton: StyledButton;
   private enemyPanelAttackable = false;
+  private isMutedState = false;
 
   constructor(scene: Phaser.Scene, callbacks: HudCallbacks, initialMuted = false) {
     this.scene = scene;
     this.callbacks = callbacks;
+    this.isMutedState = initialMuted;
     this.container = scene.add.container(0, 0).setDepth(1000);
 
-    this.topBarBg = scene.add
-      .rectangle(0, 0, scene.scale.width, 40, COLOR.panel, 0.88)
-      .setOrigin(0, 0);
-
+    this.topBarBg = scene.add.graphics();
+    this.turnPillGfx = scene.add.graphics();
+    this.turnDot = scene.add.circle(26, 20, 4.5, COLOR.accent);
     this.turnLabel = scene.add
-      .text(14, 20, "", {
-        fontFamily: FONT_FAMILY,
-        fontSize: "14px",
+      .text(38, 20, "", {
+        fontFamily: FONT_UI,
+        fontSize: "13px",
         color: TEXT_COLOR.ink,
         fontStyle: "bold",
       })
       .setOrigin(0, 0.5);
 
-    this.muteButton = scene.add
-      .rectangle(0, 0, 74, 28, COLOR.bgDeep)
-      .setStrokeStyle(1, COLOR.tileBorder)
-      .setInteractive({ useHandCursor: true })
-      .on("pointerup", () => {
+    this.muteButton = new StyledButton(scene, 0, 0, {
+      width: 78,
+      height: 30,
+      label: initialMuted ? "SE: OFF" : "SE: ON",
+      variant: "ghost",
+      fontSize: "11px",
+      radius: 8,
+      onClick: () => {
         const nextMuted = this.callbacks.onToggleMute?.() ?? false;
         this.updateMuteLabel(nextMuted);
-      });
-    this.muteLabel = scene.add
-      .text(0, 0, "", {
-        fontFamily: FONT_FAMILY,
-        fontSize: "11px",
-        color: TEXT_COLOR.ink,
-        fontStyle: "bold",
-      })
-      .setOrigin(0.5);
+      },
+    });
     this.updateMuteLabel(initialMuted);
 
-    this.enemyPanel = this.createStatusPanel("敵将", "enemy-commander");
-    this.playerPanel = this.createStatusPanel("自将", "player-commander");
+    this.enemyPanel = this.createCommanderMedallion("enemy", "敵将", "enemy-commander");
+    this.playerPanel = this.createCommanderMedallion("player", "自将", "player-commander");
 
-    this.enemyPanel.panelRect.on("pointerup", () => {
+    this.enemyPanel.hitZone.on("pointerup", () => {
       if (!this.enemyPanelAttackable) {
         return;
       }
@@ -104,154 +117,193 @@ export class Hud {
       this.callbacks.onAttackEnemyHq();
     });
 
-    this.endTurnButton = scene.add
-      .rectangle(0, 0, 140, 44, COLOR.accent)
-      .setStrokeStyle(2, COLOR.ink);
-    this.endTurnLabel = scene.add
-      .text(0, 0, "End Turn", {
-        fontFamily: FONT_FAMILY,
-        fontSize: "14px",
-        color: TEXT_COLOR.ink,
-        fontStyle: "bold",
-      })
-      .setOrigin(0.5);
-
-    this.endTurnButton.on("pointerup", () => {
-      if (this.callbacks.canInteract && !this.callbacks.canInteract()) {
-        return;
-      }
-      this.callbacks.onEndTurn();
+    this.endTurnButton = new StyledButton(scene, 0, 0, {
+      width: 156,
+      height: 44,
+      label: "End Turn",
+      variant: "primary",
+      fontSize: "14px",
+      radius: 10,
+      canInteract: callbacks.canInteract,
+      onClick: () => callbacks.onEndTurn(),
     });
 
-    this.attackHqButton = scene.add
-      .rectangle(0, 0, 140, 38, COLOR.danger)
-      .setStrokeStyle(2, COLOR.ink);
-    this.attackHqLabel = scene.add
-      .text(0, 0, "本陣を攻撃", {
-        fontFamily: FONT_FAMILY,
-        fontSize: "14px",
-        color: TEXT_COLOR.ink,
-        fontStyle: "bold",
-      })
-      .setOrigin(0.5);
-    this.attackHqButton.on("pointerup", () => {
-      if (this.callbacks.canInteract && !this.callbacks.canInteract()) {
-        return;
-      }
-      this.callbacks.onAttackEnemyHq();
+    this.attackHqButton = new StyledButton(scene, 0, 0, {
+      width: 156,
+      height: 38,
+      label: "本陣を攻撃",
+      variant: "danger",
+      fontSize: "13px",
+      radius: 9,
+      disabled: true,
+      canInteract: callbacks.canInteract,
+      onClick: () => callbacks.onAttackEnemyHq(),
     });
 
     this.container.add([
       this.topBarBg,
+      this.turnPillGfx,
+      this.turnDot,
       this.turnLabel,
-      this.muteButton,
-      this.muteLabel,
+      this.muteButton.container,
       this.enemyPanel.container,
       this.playerPanel.container,
-      this.endTurnButton,
-      this.endTurnLabel,
-      this.attackHqButton,
-      this.attackHqLabel,
+      this.attackHqButton.container,
+      this.endTurnButton.container,
     ]);
+
     this.layout();
     this.setAttackEnemyHqAvailable(false);
     scene.scale.on("resize", this.layout, this);
   }
 
   private updateMuteLabel(muted: boolean): void {
-    this.muteLabel.setText(muted ? "SE: OFF" : "SE: ON");
-    this.muteLabel.setColor(muted ? TEXT_COLOR.muted : TEXT_COLOR.accent);
-    this.muteButton.setStrokeStyle(1, muted ? COLOR.tileBorder : COLOR.accent);
+    this.isMutedState = muted;
+    this.muteButton
+      .setLabel(muted ? "SE: OFF" : "SE: ON")
+      .setVariant(muted ? "ghost" : "secondary")
+      .setTextColor(muted ? TEXT_COLOR.muted : TEXT_COLOR.accent);
   }
 
-  private createStatusPanel(tag: string, portraitKey: string): StatusPanel {
+  private createCommanderMedallion(
+    owner: Owner,
+    tag: string,
+    portraitKey: string,
+  ): CommanderMedallion {
     const panel = this.scene.add.container(0, 0);
-    const panelW = 220;
-    const panelH = 66;
-    const portraitRadius = 21;
-    const portraitLocalX = 10 + portraitRadius;
-    const portraitLocalY = panelH / 2;
-    const textX = portraitLocalX + portraitRadius + 10;
+    const wingGfx = this.scene.add.graphics();
+    const hpBarGfx = this.scene.add.graphics();
+    const bezelGfx = this.scene.add.graphics();
+    const hpBadgeGfx = this.scene.add.graphics();
+    const flashRingGfx = this.scene.add.graphics().setVisible(false);
 
-    const panelRect = this.scene.add
-      .rectangle(0, 0, panelW, panelH, COLOR.panel, 0.94)
-      .setOrigin(0, 0)
-      .setStrokeStyle(1, COLOR.tileBorder);
-    const tagText = this.scene.add.text(textX, 7, tag, {
-      fontFamily: FONT_FAMILY,
+    const tagText = this.scene.add.text(0, 0, tag, {
+      fontFamily: FONT_UI,
       fontSize: "12px",
-      color: TEXT_COLOR.muted,
+      color: TEXT_COLOR.ink,
+      fontStyle: "bold",
     });
-    const portraitPlaceholder = this.scene.add.circle(portraitLocalX, portraitLocalY, portraitRadius, COLOR.bgDeep);
-    const portraitFrame = this.scene.add
-      .circle(portraitLocalX, portraitLocalY, portraitRadius)
-      .setFillStyle(COLOR.panel, 0)
-      .setStrokeStyle(2, COLOR.tileBorder);
-    const hpDot = this.scene.add.circle(textX + 5, 31, 5, COLOR.danger);
+
+    const deckHandText = this.scene.add
+      .text(0, 0, "", {
+        fontFamily: FONT_UI,
+        fontSize: "10px",
+        color: TEXT_COLOR.muted,
+      })
+      .setOrigin(1, 0.5);
+
+    const targetableText = this.scene.add
+      .text(0, 0, "攻撃可", {
+        fontFamily: FONT_UI,
+        fontSize: "10px",
+        color: TEXT_COLOR.hq,
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5)
+      .setVisible(false);
+
     const hpText = this.scene.add
-      .text(textX + 16, 31, "", {
-        fontFamily: FONT_FAMILY,
-        fontSize: "18px",
-        color: TEXT_COLOR.ink,
+      .text(0, 0, `${DEFAULT_MAX_LIFE}`, {
+        fontFamily: FONT_NUM,
+        fontSize: "15px",
+        color: "#ffffff",
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5)
+      .setShadow(0, 1, "#04060a", 2);
+
+    const manaText = this.scene.add
+      .text(0, 0, "", {
+        fontFamily: FONT_NUM,
+        fontSize: "12px",
+        color: TEXT_COLOR.accent,
         fontStyle: "bold",
       })
       .setOrigin(0, 0.5);
-    const manaDot = this.scene.add.circle(textX + 64, 31, 4, COLOR.accent);
-    const manaText = this.scene.add
-      .text(textX + 74, 31, "", {
-        fontFamily: FONT_FAMILY,
-        fontSize: "12px",
-        color: TEXT_COLOR.accent,
-      })
-      .setOrigin(0, 0.5);
-    const manaPipsContainer = this.scene.add.container(textX, 49);
+
+    const manaPipsContainer = this.scene.add.container(0, 0);
+    const hitZone = this.scene.add.rectangle(0, 0, 180, 72, 0x000000, 0.001);
 
     panel.add([
-      panelRect,
-      portraitPlaceholder,
-      portraitFrame,
+      wingGfx,
+      hpBarGfx,
+      bezelGfx,
+      flashRingGfx,
+      hpBadgeGfx,
       tagText,
-      hpDot,
+      deckHandText,
+      targetableText,
       hpText,
-      manaDot,
       manaText,
       manaPipsContainer,
+      hitZone,
     ]);
+
     return {
+      owner,
       container: panel,
-      panelRect,
+      hitZone,
+      bezelGfx,
+      hpBadgeGfx,
+      wingGfx,
+      hpBarGfx,
+      flashRingGfx,
       portraitKey,
-      portraitFrame,
-      portraitPlaceholder,
-      portraitLocalX,
-      portraitLocalY,
-      portraitRadius,
+      portraitLocalX: 36,
+      portraitLocalY: 36,
+      portraitRadius: 34,
+      wingX: 54,
+      wingW: 150,
+      wingH: 52,
+      hpBarWidth: 110,
+      hpBarY: 28,
       tagText,
-      hpDot,
+      deckHandText,
+      targetableText,
       hpText,
-      manaDot,
       manaText,
       manaPipsContainer,
+      isActiveTurn: owner === "player",
+      isTargetable: false,
+      life: DEFAULT_MAX_LIFE,
+      panelW: 210,
+      panelH: 80,
     };
   }
 
-  private resizeStatusPanel(panel: StatusPanel, x: number, y: number, panelW: number, panelH: number): void {
-    const portraitRadius = Math.max(14, Math.min(22, Math.floor(panelH * 0.34)));
-    const portraitLocalX = 8 + portraitRadius;
-    const portraitLocalY = panelH / 2;
-    const textX = portraitLocalX + portraitRadius + 8;
+  private resizeCommanderMedallion(
+    panel: CommanderMedallion,
+    x: number,
+    y: number,
+    panelW: number,
+    portraitRadius: number,
+  ): void {
+    const padY = 8;
+    const panelH = portraitRadius * 2 + padY * 2;
+    const portraitLocalX = portraitRadius + 4;
+    const portraitLocalY = panelH / 2 - 3;
 
     panel.portraitLocalX = portraitLocalX;
     panel.portraitLocalY = portraitLocalY;
     panel.portraitRadius = portraitRadius;
+    panel.panelW = panelW;
+    panel.panelH = panelH;
+
+    // Wing starts neatly behind the right rim of the circular medallion
+    const wingX = portraitLocalX + portraitRadius * 0.55;
+    const wingW = Math.max(82, panelW - wingX);
+    const compact = portraitRadius < 29 || panelW < 192;
+    const wingH = Math.max(40, Math.round(portraitRadius * (compact ? 1.85 : 1.62)));
+    const wingY = portraitLocalY - wingH / 2 + 1;
+    panel.wingX = wingX;
+    panel.wingW = wingW;
+    panel.wingH = wingH;
 
     panel.container.setPosition(x, y);
-    panel.panelRect.setSize(panelW, panelH);
-    if (panel.panelRect.input?.hitArea instanceof Phaser.Geom.Rectangle) {
-      panel.panelRect.input.hitArea.setSize(panelW, panelH);
+    panel.hitZone.setPosition(panelW / 2, panelH / 2).setSize(panelW, panelH);
+    if (panel.hitZone.input?.hitArea instanceof Phaser.Geom.Rectangle) {
+      panel.hitZone.input.hitArea.setSize(panelW, panelH);
     }
-    panel.portraitPlaceholder.setPosition(portraitLocalX, portraitLocalY).setRadius(portraitRadius);
-    panel.portraitFrame.setPosition(portraitLocalX, portraitLocalY).setRadius(portraitRadius);
 
     if (panel.portraitImage) {
       panel.portraitImage
@@ -259,29 +311,126 @@ export class Hud {
         .setDisplaySize(portraitRadius * 2, portraitRadius * 2);
     }
 
-    const compact = panelW < 185;
-    panel.tagText.setPosition(textX, compact ? 5 : 7);
-    const statY = compact ? panelH * 0.52 : panelH * 0.48;
-    panel.hpDot.setPosition(textX + 5, statY);
-    panel.hpText.setPosition(textX + 15, statY).setFontSize(compact ? "15px" : "18px");
-    const manaOffset = compact ? 46 : 60;
-    panel.manaDot.setPosition(textX + manaOffset, statY);
-    panel.manaText.setPosition(textX + manaOffset + 9, statY).setFontSize(compact ? "11px" : "12px");
-    panel.manaPipsContainer.setPosition(textX, panelH - 11);
+    const contentX = portraitLocalX + portraitRadius + (compact ? 6 : 10);
+    const contentRight = wingX + wingW - (compact ? 7 : 10);
+    const barW = Math.max(46, contentRight - contentX);
+    panel.hpBarWidth = barW;
+
+    panel.tagText
+      .setPosition(contentX, wingY + (compact ? 5 : 7))
+      .setFontSize(compact ? "11px" : "13px");
+
+    panel.deckHandText
+      .setPosition(contentRight, wingY + (compact ? 11 : 14))
+      .setVisible(barW >= 112);
+
+    panel.hpBarY = wingY + (compact ? 21 : 26);
+
+    const manaY = wingY + wingH - (compact ? 10 : 12);
+    panel.manaText
+      .setPosition(contentX, manaY)
+      .setFontSize(compact ? "11px" : "12px");
+
+    const pipsOffsetX = compact ? 28 : 34;
+    panel.manaPipsContainer.setPosition(contentX + pipsOffsetX, manaY);
+
+    // HP badge sits anchored at bottom of the circular portrait
+    const hpBadgeY = portraitLocalY + portraitRadius - (compact ? 2 : 3);
+    panel.hpText
+      .setPosition(portraitLocalX, hpBadgeY)
+      .setFontSize(compact ? "12px" : "15px");
+
+    panel.targetableText.setPosition(portraitLocalX, portraitLocalY - portraitRadius - 8);
+
+    this.redrawMedallionChrome(panel);
   }
 
-  private renderManaPips(panel: StatusPanel, current: number, max: number): void {
+  private redrawMedallionChrome(panel: CommanderMedallion): void {
+    const r = panel.portraitRadius;
+    const cx = panel.portraitLocalX;
+    const cy = panel.portraitLocalY;
+    const wingY = cy - panel.wingH / 2 + 1;
+    const compact = r < 25;
+    const isPlayer = panel.owner === "player";
+    const accentColor = panel.isTargetable
+      ? COLOR.hq
+      : isPlayer
+        ? COLOR.accent
+        : COLOR.danger;
+
+    // Wing glass backing
+    panel.wingGfx.clear();
+    drawGlassPanel(panel.wingGfx, panel.wingX, wingY, panel.wingW, panel.wingH, {
+      radius: 9,
+      fill: UI_SURFACE.glassDark,
+      fillAlpha: 0.84,
+      border: panel.isActiveTurn || panel.isTargetable ? accentColor : UI_SURFACE.borderSoft,
+      borderAlpha: panel.isActiveTurn || panel.isTargetable ? 0.88 : 0.65,
+      borderWidth: panel.isActiveTurn || panel.isTargetable ? 1.5 : 1,
+    });
+
+    // Medallion multi-ring bezel
+    panel.bezelGfx.clear();
+    if (panel.isActiveTurn || panel.isTargetable) {
+      panel.bezelGfx.fillStyle(accentColor, panel.isTargetable ? 0.24 : 0.16);
+      panel.bezelGfx.fillCircle(cx, cy, r + (compact ? 5 : 7));
+    }
+    panel.bezelGfx.fillStyle(0x06090f, 0.96);
+    panel.bezelGfx.fillCircle(cx, cy, r + 2);
+    panel.bezelGfx.lineStyle(compact ? 2.5 : 3.2, panel.isActiveTurn || panel.isTargetable ? accentColor : 0x566985, 0.98);
+    panel.bezelGfx.strokeCircle(cx, cy, r + 1.5);
+    panel.bezelGfx.lineStyle(1, 0xf2e3b3, 0.45);
+    panel.bezelGfx.strokeCircle(cx, cy, r - 0.5);
+
+    // Overlapping bottom HP Shield Pill on portrait
+    const pillW = compact ? 32 : 42;
+    const pillH = compact ? 18 : 22;
+    const pillY = cy + r - (compact ? 2 : 3);
+    panel.hpBadgeGfx.clear();
+    panel.hpBadgeGfx.fillStyle(0x030508, 0.72);
+    panel.hpBadgeGfx.fillRoundedRect(cx - pillW / 2, pillY - pillH / 2 + 1.5, pillW, pillH, pillH / 2);
+    panel.hpBadgeGfx.fillStyle(UI_SURFACE.atkFill, 0.98);
+    panel.hpBadgeGfx.fillRoundedRect(cx - pillW / 2, pillY - pillH / 2, pillW, pillH, pillH / 2);
+    panel.hpBadgeGfx.lineStyle(1.5, panel.isTargetable ? COLOR.hq : 0xf2e3b3, 0.9);
+    panel.hpBadgeGfx.strokeRoundedRect(cx - pillW / 2, pillY - pillH / 2, pillW, pillH, pillH / 2);
+
+    this.redrawHpBar(panel);
+  }
+
+  private redrawHpBar(panel: CommanderMedallion): void {
+    const contentX = panel.portraitLocalX + panel.portraitRadius + (panel.portraitRadius < 25 ? 6 : 10);
+    const barW = panel.hpBarWidth;
+    const barH = panel.portraitRadius < 25 ? 4 : 5;
+    const ratio = Math.max(0, Math.min(1, panel.life / DEFAULT_MAX_LIFE));
+    const fillColor =
+      panel.owner === "player"
+        ? ratio <= 0.35
+          ? COLOR.danger
+          : 0x39b879
+        : 0xd94856;
+
+    panel.hpBarGfx.clear();
+    panel.hpBarGfx.fillStyle(0x06090f, 0.9);
+    panel.hpBarGfx.fillRoundedRect(contentX, panel.hpBarY, barW, barH, barH / 2);
+    if (ratio > 0) {
+      panel.hpBarGfx.fillStyle(fillColor, 0.96);
+      panel.hpBarGfx.fillRoundedRect(contentX, panel.hpBarY, Math.max(barH, barW * ratio), barH, barH / 2);
+    }
+  }
+
+  private renderManaPips(panel: CommanderMedallion, current: number, max: number): void {
     panel.manaPipsContainer.removeAll(true);
     const total = Math.min(MAX_MANA_CAP, Math.max(0, max));
-    const availableSpace = Math.max(80, panel.panelRect.width - panel.manaPipsContainer.x - 10);
-    const step = Math.min(12, Math.floor(availableSpace / MAX_MANA_CAP));
-    const r = Math.max(3, Math.min(4.5, step * 0.36));
+    const contentRight = panel.wingX + panel.wingW - 8;
+    const availableSpace = Math.max(36, contentRight - panel.manaPipsContainer.x);
+    const step = Math.max(6, Math.min(11, Math.floor(availableSpace / MAX_MANA_CAP)));
+    const r = Math.max(2.3, Math.min(4.2, step * 0.36));
 
     for (let i = 0; i < total; i += 1) {
       const filled = i < current;
       const pip = this.scene.add
-        .circle(i * step + r, 0, r, filled ? COLOR.accent : COLOR.bgDeep, filled ? 1 : 0.9)
-        .setStrokeStyle(1, filled ? 0xffffff : COLOR.tileBorder);
+        .circle(i * step + r, 0, r, filled ? COLOR.accent : 0x090d14, filled ? 1 : 0.92)
+        .setStrokeStyle(1, filled ? 0xd8f1ff : 0x354660);
       panel.manaPipsContainer.add(pip);
     }
   }
@@ -290,43 +439,70 @@ export class Hud {
     const { width, height } = this.scene.scale;
     const zone = computeBattleLayout(width, height);
 
-    this.topBarBg.setPosition(zone.topBar.x, zone.topBar.y).setSize(zone.topBar.width, zone.topBar.height);
-    this.turnLabel.setPosition(14, zone.topBar.height / 2);
+    // Translucent frosted top bar + hairline
+    this.topBarBg.clear();
+    this.topBarBg.fillStyle(0x080c14, 0.76);
+    this.topBarBg.fillRect(zone.topBar.x, zone.topBar.y, zone.topBar.width, zone.topBar.height);
+    this.topBarBg.lineStyle(1, UI_SURFACE.borderSoft, 0.55);
+    this.topBarBg.beginPath();
+    this.topBarBg.moveTo(0, zone.topBar.height);
+    this.topBarBg.lineTo(width, zone.topBar.height);
+    this.topBarBg.strokePath();
 
-    const muteX = width - 152;
+    // Sleek turn pill on the left
+    const pillH = Math.min(28, zone.topBar.height - 10);
+    const pillY = zone.topBar.height / 2;
+    const turnPillW = Math.min(270, Math.max(175, Math.round(width * 0.25)));
+    this.turnPillGfx.clear();
+    this.turnPillGfx.fillStyle(UI_SURFACE.glassMid, 0.88);
+    this.turnPillGfx.fillRoundedRect(12, pillY - pillH / 2, turnPillW, pillH, pillH / 2);
+    this.turnPillGfx.lineStyle(1, UI_SURFACE.borderSoft, 0.85);
+    this.turnPillGfx.strokeRoundedRect(12, pillY - pillH / 2, turnPillW, pillH, pillH / 2);
+
+    this.turnDot.setPosition(25, pillY);
+    this.turnLabel.setPosition(36, pillY);
+
+    // SE toggle sits cleanly to the left of the React "ロビーへ" button
+    const muteX = width - 156;
     const muteY = zone.topBar.height / 2;
     this.muteButton.setPosition(muteX, muteY);
-    this.muteLabel.setPosition(muteX, muteY);
 
     if (zone.isLandscape) {
       const panelW = zone.leftCol.width;
-      const panelH = Math.min(68, Math.max(52, Math.floor((zone.leftCol.height - 28) / 2)));
-      const gap = Math.max(10, Math.min(20, zone.leftCol.height - panelH * 2 - 24));
-      const startY = zone.leftCol.y + Math.max(8, Math.floor((zone.leftCol.height - (panelH * 2 + gap)) / 2));
+      const tallEnoughForLargeIcons = panelW >= 200 && zone.leftCol.height >= 360;
+      const portraitRadius = tallEnoughForLargeIcons
+        ? 34
+        : Math.max(20, Math.min(28, Math.floor((zone.leftCol.height - 46) / 4.5)));
+      const panelH = portraitRadius * 2 + 16;
+      const edgePad = Math.max(8, Math.min(24, Math.floor((zone.leftCol.height - panelH * 2) * 0.16)));
 
-      this.resizeStatusPanel(this.enemyPanel, zone.leftCol.x, startY, panelW, panelH);
-      this.resizeStatusPanel(this.playerPanel, zone.leftCol.x, startY + panelH + gap, panelW, panelH);
+      const enemyY = zone.leftCol.y + edgePad;
+      const playerY = Math.max(
+        enemyY + panelH + 10,
+        zone.leftCol.y + zone.leftCol.height - panelH - edgePad,
+      );
 
-      const btnW = Math.min(156, zone.rightCol.width);
+      this.resizeCommanderMedallion(this.enemyPanel, zone.leftCol.x, enemyY, panelW, portraitRadius);
+      this.resizeCommanderMedallion(this.playerPanel, zone.leftCol.x, playerY, panelW, portraitRadius);
+
+      const btnW = Math.min(168, zone.rightCol.width);
       const btnX = zone.rightCol.x + zone.rightCol.width / 2;
       const endY = zone.rightCol.y + zone.rightCol.height - 34;
       const hqY = endY - 52;
 
       this.endTurnButton.setPosition(btnX, endY).setSize(btnW, 44);
-      if (this.endTurnButton.input?.hitArea instanceof Phaser.Geom.Rectangle) {
-        this.endTurnButton.input.hitArea.setSize(btnW, 44);
-      }
-      this.endTurnLabel.setPosition(btnX, endY);
       this.attackHqButton.setPosition(btnX, hqY).setSize(btnW, 38);
-      if (this.attackHqButton.input?.hitArea instanceof Phaser.Geom.Rectangle) {
-        this.attackHqButton.input.hitArea.setSize(btnW, 38);
-      }
-      this.attackHqLabel.setPosition(btnX, hqY);
     } else {
       const halfW = Math.floor((zone.leftCol.width - 8) / 2);
-      const panelH = Math.min(62, zone.leftCol.height);
-      this.resizeStatusPanel(this.playerPanel, zone.leftCol.x, zone.leftCol.y, halfW, panelH);
-      this.resizeStatusPanel(this.enemyPanel, zone.leftCol.x + halfW + 8, zone.leftCol.y, halfW, panelH);
+      const portraitRadius = 19;
+      this.resizeCommanderMedallion(this.playerPanel, zone.leftCol.x, zone.leftCol.y + 4, halfW, portraitRadius);
+      this.resizeCommanderMedallion(
+        this.enemyPanel,
+        zone.leftCol.x + halfW + 8,
+        zone.leftCol.y + 4,
+        halfW,
+        portraitRadius,
+      );
 
       const btnW = Math.floor((zone.rightCol.width - 10) / 2);
       const hqX = zone.rightCol.x + btnW / 2;
@@ -334,15 +510,7 @@ export class Hud {
       const stripY = zone.rightCol.y + zone.rightCol.height / 2;
 
       this.attackHqButton.setPosition(hqX, stripY).setSize(btnW, 38);
-      if (this.attackHqButton.input?.hitArea instanceof Phaser.Geom.Rectangle) {
-        this.attackHqButton.input.hitArea.setSize(btnW, 38);
-      }
-      this.attackHqLabel.setPosition(hqX, stripY);
       this.endTurnButton.setPosition(endX, stripY).setSize(btnW, 38);
-      if (this.endTurnButton.input?.hitArea instanceof Phaser.Geom.Rectangle) {
-        this.endTurnButton.input.hitArea.setSize(btnW, 38);
-      }
-      this.endTurnLabel.setPosition(endX, stripY);
     }
   }
 
@@ -351,15 +519,23 @@ export class Hud {
     attackHq: { x: number; y: number };
   } {
     return {
-      endTurn: { x: this.endTurnButton.x, y: this.endTurnButton.y },
-      attackHq: { x: this.attackHqButton.x, y: this.attackHqButton.y },
+      endTurn: this.endTurnButton.getCenter(),
+      attackHq: this.attackHqButton.getCenter(),
     };
   }
 
   flashCommanderDamage(owner: Owner): void {
     const panel = owner === "player" ? this.playerPanel : this.enemyPanel;
     const baseX = panel.container.x;
-    panel.panelRect.setFillStyle(COLOR.danger, 0.85);
+    const cx = panel.portraitLocalX;
+    const cy = panel.portraitLocalY;
+    const r = panel.portraitRadius + 4;
+
+    panel.flashRingGfx.clear();
+    panel.flashRingGfx.lineStyle(4, COLOR.danger, 0.95);
+    panel.flashRingGfx.strokeCircle(cx, cy, r);
+    panel.flashRingGfx.setVisible(true);
+
     this.scene.tweens.add({
       targets: panel.container,
       x: baseX + 5,
@@ -368,81 +544,82 @@ export class Hud {
       repeat: 2,
       onComplete: () => {
         panel.container.setX(baseX);
-        panel.panelRect.setFillStyle(COLOR.panel, 0.94);
+        panel.flashRingGfx.setVisible(false);
       },
     });
   }
 
-  /** Highlights both the HQ button and enemy commander panel when HQ attack is legal. */
+  /** Highlights both the HQ button and enemy commander medallion when HQ attack is legal. */
   setAttackEnemyHqAvailable(available: boolean): void {
     this.enemyPanelAttackable = available;
-    this.attackHqButton.setFillStyle(available ? COLOR.danger : COLOR.muted);
-    this.attackHqButton.setStrokeStyle(available ? 2 : 1, available ? COLOR.hq : COLOR.tileBorder);
+    this.enemyPanel.isTargetable = available;
+    this.enemyPanel.targetableText.setVisible(available);
+    this.attackHqButton.setVariant("danger").setDisabled(!available);
+
     if (available) {
-      this.attackHqButton.setInteractive({ useHandCursor: true });
-      this.enemyPanel.panelRect.setInteractive({ useHandCursor: true });
-      this.enemyPanel.panelRect.setStrokeStyle(3, COLOR.hq);
+      this.enemyPanel.hitZone.setInteractive({ useHandCursor: true });
     } else {
-      this.attackHqButton.disableInteractive();
-      this.enemyPanel.panelRect.disableInteractive();
+      this.enemyPanel.hitZone.disableInteractive();
     }
+    this.redrawMedallionChrome(this.enemyPanel);
   }
 
   render(state: BattleState, options: HudRenderOptions = {}): void {
-    const turnText = state.currentTurn === "player" ? "あなたの番" : "敵の番 (タップで早送り)";
+    const isPlayerTurn = state.currentTurn === "player";
+    const turnText = isPlayerTurn ? "あなたの番" : "敵の番 (タップで早送り)";
+    this.turnDot.setFillStyle(isPlayerTurn ? COLOR.accent : COLOR.danger);
     this.turnLabel.setText(`ターン ${state.turnNumber} ・ ${turnText}`);
+
+    this.playerPanel.life = state.playerLife;
     this.playerPanel.hpText.setText(`${state.playerLife}`);
     this.playerPanel.manaText.setText(`${state.playerMana}/${state.playerMaxMana}`);
+    this.playerPanel.deckHandText.setText(`山札${state.playerLibrary.length} / 手札${state.playerHand.length}`);
     this.renderManaPips(this.playerPanel, state.playerMana, state.playerMaxMana);
 
+    this.enemyPanel.life = state.enemyLife;
     this.enemyPanel.hpText.setText(`${state.enemyLife}`);
     this.enemyPanel.manaText.setText(`${state.enemyMana}/${state.enemyMaxMana}`);
+    this.enemyPanel.deckHandText.setText(`山札${state.enemyLibrary.length} / 手札${state.enemyHand.length}`);
     this.renderManaPips(this.enemyPanel, state.enemyMana, state.enemyMaxMana);
 
-    if (options.isMuted !== undefined) {
+    if (options.isMuted !== undefined && options.isMuted !== this.isMutedState) {
       this.updateMuteLabel(options.isMuted);
     }
 
-    const isPlayerTurn = state.currentTurn === "player";
     const isMulligan = Boolean(options.isMulligan);
+    this.playerPanel.isActiveTurn = isPlayerTurn;
+    this.enemyPanel.isActiveTurn = !isPlayerTurn;
 
-    this.playerPanel.panelRect.setStrokeStyle(isPlayerTurn ? 2 : 1, isPlayerTurn ? COLOR.accent : COLOR.tileBorder);
-    if (!options.canAttackEnemyHq) {
-      this.enemyPanel.panelRect.setStrokeStyle(isPlayerTurn ? 1 : 2, isPlayerTurn ? COLOR.tileBorder : COLOR.danger);
-    }
-    this.renderPortrait(this.playerPanel, isPlayerTurn ? COLOR.accent : COLOR.tileBorder);
-    this.renderPortrait(this.enemyPanel, isPlayerTurn ? COLOR.tileBorder : COLOR.danger);
+    this.ensurePortrait(this.playerPanel);
+    this.ensurePortrait(this.enemyPanel);
+    this.redrawMedallionChrome(this.playerPanel);
+    this.redrawMedallionChrome(this.enemyPanel);
 
     this.setAttackEnemyHqAvailable(Boolean(options.canAttackEnemyHq) && !isMulligan);
 
     if (isMulligan) {
-      this.endTurnButton.setFillStyle(COLOR.muted).setStrokeStyle(1, COLOR.tileBorder).disableInteractive();
-      this.endTurnLabel.setText("入替中");
+      this.endTurnButton.setLabel("入替中").setDisabled(true);
     } else if (!isPlayerTurn) {
-      this.endTurnButton.setFillStyle(COLOR.muted).setStrokeStyle(1, COLOR.tileBorder).disableInteractive();
-      this.endTurnLabel.setText("敵の番...");
+      this.endTurnButton.setLabel("敵の番...").setDisabled(true);
     } else if (options.hasRemainingActions) {
       this.endTurnButton
-        .setFillStyle(0x283a52)
-        .setStrokeStyle(2, COLOR.hq)
-        .setInteractive({ useHandCursor: true });
-      this.endTurnLabel.setText("End Turn (行動残)");
+        .setDisabled(false)
+        .setVariant("gold")
+        .setLabel("End Turn (行動残)");
     } else {
       this.endTurnButton
-        .setFillStyle(COLOR.accent)
-        .setStrokeStyle(3, COLOR.selected)
-        .setInteractive({ useHandCursor: true });
-      this.endTurnLabel.setText("End Turn");
+        .setDisabled(false)
+        .setVariant("primary")
+        .setLabel("End Turn");
     }
   }
 
-  private renderPortrait(panel: StatusPanel, strokeColor: number): void {
-    panel.portraitFrame.setStrokeStyle(2, strokeColor);
+  private ensurePortrait(panel: CommanderMedallion): void {
     if (panel.portraitImage) {
       return;
     }
 
-    const circleKey = ensureCircularPortraitTexture(this.scene, panel.portraitKey, 128);
+    const circleKey = ensureCircularPortraitTexture(this.scene, panel.portraitKey, 160);
     if (!circleKey) {
       return;
     }
@@ -451,12 +628,16 @@ export class Hud {
     const image = this.scene.add
       .image(panel.portraitLocalX, panel.portraitLocalY, circleKey)
       .setDisplaySize(radius * 2, radius * 2);
-    panel.container.addAt(image, 2);
+    // Place right above bezelGfx (index 2) and below flashRing & hpBadge
+    panel.container.addAt(image, 3);
     panel.portraitImage = image;
   }
 
   destroy(): void {
     this.scene.scale.off("resize", this.layout, this);
+    this.muteButton.destroy();
+    this.endTurnButton.destroy();
+    this.attackHqButton.destroy();
     this.container.destroy(true);
   }
 }

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import process from "node:process";
 import { chromium } from "playwright";
@@ -8,15 +9,27 @@ const args = process.argv.slice(2);
 const usePreview = args.includes("--preview");
 const strictMode = args.includes("--strict");
 const baseArg = args.find((a) => a.startsWith("--base="));
+const portArg = args.find((a) => a.startsWith("--port="));
 const rawBase = baseArg ? baseArg.slice("--base=".length) : "/";
 const basePath = rawBase.endsWith("/") ? rawBase : `${rawBase}/`;
-const port = 5174;
-const origin = `http://127.0.0.1:${port}`;
 const outDir = path.resolve(process.cwd(), ".qa-artifacts");
 
 mkdirSync(outDir, { recursive: true });
 
-function startServer() {
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const address = srv.address();
+      const port = typeof address === "object" && address ? address.port : 5175;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function startServer(port) {
   const viteEntry = path.resolve(process.cwd(), "node_modules/vite/bin/vite.js");
   const viteArgs = usePreview
     ? [viteEntry, "preview", "--host", "127.0.0.1", "--port", String(port), "--strictPort", "--base", basePath]
@@ -134,7 +147,9 @@ async function getBattleSnapshot(page) {
   });
 }
 
-const server = startServer();
+const port = portArg ? Number(portArg.slice("--port=".length)) : await getFreePort();
+const origin = `http://127.0.0.1:${port}`;
+const server = startServer(port);
 const errors = [];
 
 try {
@@ -160,7 +175,7 @@ try {
       }
     });
     page.on("pageerror", (err) => {
-      errors.push(`pageerror: ${err.message}`);
+      errors.push(`pageerror: ${err.message}\n${err.stack ?? ""}`);
     });
     page.on("requestfailed", (req) => {
       errors.push(`requestfailed: ${req.url()} (${req.failure()?.errorText ?? "unknown"})`);
@@ -179,8 +194,16 @@ try {
     await page.getByRole("button", { name: "対戦" }).waitFor({ timeout: 10000 });
     await page.screenshot({ path: path.join(outDir, "pc-1280x800-lobby.png") });
 
+    // 0) Collection screen verification
+    await page.getByRole("button", { name: "コレクション" }).click();
+    await page.getByRole("button", { name: "ロビーへ戻る" }).waitFor({ timeout: 10000 });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(outDir, "pc-1280x800-collection.png") });
+    await page.getByRole("button", { name: "ロビーへ戻る" }).click();
+    await page.getByRole("button", { name: "対戦" }).waitFor({ timeout: 10000 });
+
     // 1) Deck Builder preview verification
-    await page.getByRole("button", { name: "デッキ" }).click();
+    await page.getByRole("button", { name: "デッキ", exact: true }).click();
     await page.locator('[aria-label="カードプレビュー"]').waitFor({ timeout: 10000 });
     const previewCardBtn = page.getByRole("button", { name: /コランガース|コランタン|ミミルク/ }).first();
     await previewCardBtn.hover();
@@ -243,6 +266,7 @@ try {
       const duringZoom = await getBattleSnapshot(page);
       zoomVerified = Boolean(duringZoom?.zoomOpen);
       if (duringZoom?.zoomOpen) {
+        await page.screenshot({ path: path.join(outDir, "pc-1280x800-battle-zoom.png") });
         await page.mouse.click(1240, 400);
         await page.waitForFunction(() => Boolean(window.__GENJU__ && !window.__GENJU__.zoomOpen), null, {
           timeout: 3000,
@@ -427,6 +451,7 @@ try {
   }
 } catch (error) {
   console.error("Visual QA failed:", error);
+  console.error("Collected errors:", errors);
   console.error("Server logs:\n", server.getLogs());
   process.exitCode = 1;
 } finally {

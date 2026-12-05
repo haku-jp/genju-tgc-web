@@ -1,19 +1,14 @@
 // Dedicated full-screen Turn-1 Mulligan overlay showing all opening hand cards
-// large, upright, and side-by-side so players can read and toggle replacements easily.
+// large, upright, and side-by-side in unified 5:7 Guild Archive card frames.
 
 import Phaser from "phaser";
 import { HandCard } from "../core/state";
 import { CARD_BY_ID } from "../data/cards";
-import { COLOR, FONT_BODY, FONT_NUM, FONT_TITLE, TEXT_COLOR } from "./theme";
+import { ensureRoundedRectArtTexture } from "./portraitTexture";
+import { COLOR, FONT_NUM, FONT_TITLE, FONT_UI, RARITY_COLOR, TEXT_COLOR, UI_SURFACE } from "./theme";
+import { drawGlassPanel, StyledButton } from "./uiPrimitives";
 
 const MULLIGAN_DEPTH = 8500;
-
-const RARITY_EDGE: Record<string, number> = {
-  I: 0xf2e3b3,
-  L: 0xe8c870,
-  R: 0x3da9fc,
-  S: 0x8b97a6,
-};
 
 export interface MulliganOverlayCallbacks {
   onToggleCard(handIndex: number): void;
@@ -30,7 +25,7 @@ export class MulliganOverlay {
   private readonly scene: Phaser.Scene;
   private readonly callbacks: MulliganOverlayCallbacks;
   private readonly container: Phaser.GameObjects.Container;
-  private readonly masks: Phaser.GameObjects.Graphics[] = [];
+  private confirmStyledBtn?: StyledButton;
   private isVisible = false;
   private hand: readonly HandCard[] = [];
   private selectedIndices: ReadonlySet<number> = new Set();
@@ -89,7 +84,8 @@ export class MulliganOverlay {
   }
 
   private clearObjects(): void {
-    this.masks.splice(0).forEach((mask) => mask.destroy());
+    this.confirmStyledBtn?.destroy();
+    this.confirmStyledBtn = undefined;
     this.container.removeAll(true);
   }
 
@@ -100,12 +96,12 @@ export class MulliganOverlay {
     const count = Math.max(1, this.hand.length);
 
     const scrim = this.scene.add
-      .rectangle(0, 0, width, height, 0x05070c, 0.86)
+      .rectangle(0, 0, width, height, 0x05070c, 0.88)
       .setOrigin(0, 0)
       .setInteractive();
 
     const compact = height < 460;
-    const titleY = compact ? 26 : Math.max(44, height * 0.1);
+    const titleY = compact ? 26 : Math.max(44, height * 0.09);
     const title = this.scene.add
       .text(width / 2, titleY, "初手マリガン", {
         fontFamily: FONT_TITLE,
@@ -116,37 +112,49 @@ export class MulliganOverlay {
       .setOrigin(0.5);
 
     const subtitle = this.scene.add
-      .text(width / 2, titleY + (compact ? 24 : 32), "入れ替えるカードをタップして選択（1回のみ）", {
-        fontFamily: FONT_BODY,
-        fontSize: compact ? "12px" : "15px",
+      .text(width / 2, titleY + (compact ? 22 : 30), "入れ替えるカードをタップして選択（1回のみ）", {
+        fontFamily: FONT_UI,
+        fontSize: compact ? "12px" : "14px",
         color: TEXT_COLOR.muted,
       })
       .setOrigin(0.5);
 
-    const gap = Math.max(8, Math.min(18, Math.floor(width * 0.015)));
-    const maxRowW = width - 40;
-    const maxCardH = Math.floor(height * (compact ? 0.48 : 0.46));
+    const gap = Math.max(8, Math.min(20, Math.floor(width * 0.016)));
+    const maxRowW = width - 44;
+    const maxCardH = Math.floor(height * (compact ? 0.45 : 0.44));
     const maxCardWByWidth = Math.floor((maxRowW - gap * (count - 1)) / count);
-    const maxCardWByHeight = Math.floor(maxCardH / 1.48);
-    const cardW = Math.max(58, Math.min(196, maxCardWByWidth, maxCardWByHeight));
-    const cardH = Math.floor(cardW * 1.48);
+    const maxCardWByHeight = Math.floor(maxCardH / 1.44);
+    const cardW = Math.max(62, Math.min(188, maxCardWByWidth, maxCardWByHeight));
+    const cardH = Math.floor(cardW * 1.44);
 
     const totalRowW = cardW * count + gap * (count - 1);
     const startX = (width - totalRowW) / 2 + cardW / 2;
-    const rowY = height * (compact ? 0.5 : 0.48);
+    const rowY = height * (compact ? 0.47 : 0.45);
 
-    const infoY = rowY + cardH / 2 + (compact ? 18 : 26);
+    // Styled Glass Info Panel for hovered card
+    const infoW = Math.min(780, width - 36);
+    const infoH = compact ? 34 : 44;
+    const infoY = rowY + cardH / 2 + (compact ? 22 : 28);
+    const infoPanelGfx = this.scene.add.graphics();
+    drawGlassPanel(infoPanelGfx, width / 2 - infoW / 2, infoY - infoH / 2, infoW, infoH, {
+      radius: 9,
+      fill: UI_SURFACE.glassMid,
+      fillAlpha: 0.9,
+      border: UI_SURFACE.borderSoft,
+      borderAlpha: 0.78,
+    });
+
     const infoText = this.scene.add
       .text(width / 2, infoY, this.describeCard(this.hoveredIndex ?? 0), {
-        fontFamily: FONT_BODY,
-        fontSize: compact ? "12px" : "14px",
+        fontFamily: FONT_UI,
+        fontSize: compact ? "11.5px" : "13.5px",
         color: TEXT_COLOR.ink,
         align: "center",
-        wordWrap: { width: Math.min(820, width - 32) },
+        wordWrap: { width: infoW - 24 },
       })
       .setOrigin(0.5);
 
-    this.container.add([scrim, title, subtitle, infoText]);
+    this.container.add([scrim, title, subtitle, infoPanelGfx, infoText]);
     this.cardPositions = [];
 
     this.hand.forEach((handCard, index) => {
@@ -165,101 +173,187 @@ export class MulliganOverlay {
       });
 
       const cardContainer = this.scene.add.container(cx, cy);
-      const edgeColor = selected
-        ? COLOR.hq
-        : (RARITY_EDGE[catalog?.rarity ?? "S"] ?? COLOR.accent);
+      const rarityColor = RARITY_COLOR[catalog?.rarity ?? "S"] ?? COLOR.accent;
+      const edgeColor = selected ? COLOR.hq : rarityColor;
 
-      const bg = this.scene.add
-        .rectangle(0, 0, cardW, cardH, COLOR.panel)
-        .setStrokeStyle(selected ? 3.5 : 2, edgeColor)
+      const frameGfx = this.scene.add.graphics();
+      const redrawCardFrame = (hovered: boolean): void => {
+        frameGfx.clear();
+        if (selected || hovered) {
+          frameGfx.fillStyle(selected ? COLOR.hq : COLOR.accent, 0.16);
+          frameGfx.fillRoundedRect(-cardW / 2 - 4, -cardH / 2 - 4, cardW + 8, cardH + 8, 12);
+        }
+        drawGlassPanel(frameGfx, -cardW / 2, -cardH / 2, cardW, cardH, {
+          radius: 10,
+          fill: UI_SURFACE.glassDark,
+          fillAlpha: 0.97,
+          border: hovered ? COLOR.accent : edgeColor,
+          borderWidth: selected || hovered ? 2.8 : 1.8,
+          corners: selected,
+          cornerColor: COLOR.hq,
+          cornerLength: 7,
+        });
+      };
+      redrawCardFrame(false);
+
+      const hitZone = this.scene.add
+        .rectangle(0, 0, cardW, cardH, 0x000000, 0.001)
         .setInteractive({ useHandCursor: true });
 
-      const items: Phaser.GameObjects.GameObject[] = [bg];
+      const items: Phaser.GameObjects.GameObject[] = [frameGfx];
 
-      if (this.scene.textures.exists(def.cardId)) {
-        const artW = cardW * 0.88;
-        const artH = cardH * 0.62;
-        const artY = -cardH * 0.07;
-        const art = this.scene.add.image(0, artY, def.cardId);
-        art.setScale(Math.min(artW / art.width, artH / art.height));
-        const mask = this.scene.add.graphics().setVisible(false);
-        mask.fillStyle(0xffffff, 1);
-        mask.fillRect(cx - artW / 2, cy + artY - artH / 2, artW, artH);
-        art.setMask(mask.createGeometryMask());
-        this.masks.push(mask);
+      // Full-bleed cover Art Window (~54% card height, zero black sidebars)
+      const padX = Math.max(6, Math.round(cardW * 0.055));
+      const padTop = Math.max(6, Math.round(cardW * 0.055));
+      const artW = cardW - padX * 2;
+      const artH = Math.round(cardH * 0.54);
+      const artY = -cardH / 2 + padTop + artH / 2;
+
+      const artFrame = this.scene.add.graphics();
+      artFrame.fillStyle(0x080b10, 1);
+      artFrame.fillRoundedRect(-artW / 2, artY - artH / 2, artW, artH, 7);
+      artFrame.lineStyle(1, UI_SURFACE.borderSoft, 0.72);
+      artFrame.strokeRoundedRect(-artW / 2, artY - artH / 2, artW, artH, 7);
+      items.push(artFrame);
+
+      const artTexKey = ensureRoundedRectArtTexture(this.scene, def.cardId, 200, 160, 8, 0.34);
+      if (artTexKey) {
+        const art = this.scene.add.image(0, artY, artTexKey);
+        art.setDisplaySize(artW - 2, artH - 2);
         items.push(art);
       }
 
-      const topBand = this.scene.add.rectangle(0, -cardH / 2 + cardH * 0.1, cardW - 4, cardH * 0.18, 0x090c12, 0.9);
-      const bottomBand = this.scene.add.rectangle(0, cardH / 2 - cardH * 0.12, cardW - 4, cardH * 0.22, 0x090c12, 0.92);
-      const costRadius = Math.max(10, Math.round(cardW * 0.1));
-      const costCircle = this.scene.add
-        .circle(-cardW / 2 + costRadius + 6, -cardH / 2 + costRadius + 6, costRadius, COLOR.accent)
-        .setStrokeStyle(1.5, 0xffffff);
+      // Name plate below art window
+      const nameY = artY + artH / 2 + Math.max(12, Math.round(cardH * 0.095));
+      const namePlateH = Math.max(18, Math.round(cardH * 0.14));
+      const namePlate = this.scene.add.graphics();
+      namePlate.fillStyle(0x161f2f, 0.94);
+      namePlate.fillRoundedRect(-artW / 2, nameY - namePlateH / 2, artW, namePlateH, 5);
+      namePlate.lineStyle(1, UI_SURFACE.borderGold, 0.25);
+      namePlate.strokeRoundedRect(-artW / 2, nameY - namePlateH / 2, artW, namePlateH, 5);
+      items.push(namePlate);
+
+      const titleText = this.scene.add
+        .text(0, nameY, def.displayName, {
+          fontFamily: FONT_TITLE,
+          fontSize: `${Math.max(10, Math.round(cardW * 0.105))}px`,
+          color: "#f7efe0",
+          fontStyle: "bold",
+        })
+        .setOrigin(0.5);
+      this.fitText(titleText, artW - 8, 8);
+      items.push(titleText);
+
+      // Piece subtitle below name
+      const pieceLabel = catalog?.piece ?? "";
+      if (pieceLabel) {
+        const pieceText = this.scene.add
+          .text(0, nameY + namePlateH / 2 + Math.max(7, Math.round(cardH * 0.045)), pieceLabel, {
+            fontFamily: FONT_UI,
+            fontSize: `${Math.max(8, Math.round(cardW * 0.072))}px`,
+            color: TEXT_COLOR.muted,
+          })
+          .setOrigin(0.5);
+        this.fitText(pieceText, artW - 6, 7);
+        items.push(pieceText);
+      }
+
+      // Top-left Circular Mana Cost Gem
+      const costRadius = Math.max(10, Math.round(cardW * 0.105));
+      const costX = -cardW / 2 + costRadius + 4;
+      const costY = -cardH / 2 + costRadius + 4;
+      const gemGfx = this.scene.add.graphics();
+      gemGfx.fillStyle(0x030508, 0.65);
+      gemGfx.fillCircle(costX + 1, costY + 1.5, costRadius);
+      gemGfx.fillStyle(UI_SURFACE.manaFill, 1);
+      gemGfx.fillCircle(costX, costY, costRadius);
+      gemGfx.lineStyle(1.5, 0xe4f5ff, 0.95);
+      gemGfx.strokeCircle(costX, costY, costRadius);
       const costText = this.scene.add
-        .text(-cardW / 2 + costRadius + 6, -cardH / 2 + costRadius + 6, `${def.manaCost}`, {
+        .text(costX, costY, `${def.manaCost}`, {
           fontFamily: FONT_NUM,
           fontSize: `${Math.max(11, Math.round(cardW * 0.12))}px`,
           color: "#ffffff",
           fontStyle: "bold",
         })
         .setOrigin(0.5);
+      items.push(gemGfx, costText);
 
-      const titleText = this.scene.add
-        .text(costRadius + 6, -cardH / 2 + cardH * 0.1, def.displayName, {
-          fontFamily: FONT_TITLE,
-          fontSize: `${Math.max(10, Math.round(cardW * 0.1))}px`,
-          color: TEXT_COLOR.ink,
+      // Bottom ATK (crimson) & HP (emerald) stat pills
+      const pillW = Math.max(24, Math.round(cardW * 0.34));
+      const pillH = Math.max(17, Math.round(cardH * 0.13));
+      const pillY = cardH / 2 - pillH / 2 - 6;
+      const atkX = -cardW / 2 + pillW / 2 + 7;
+      const hpX = cardW / 2 - pillW / 2 - 7;
+      const pillGfx = this.scene.add.graphics();
+      pillGfx.fillStyle(UI_SURFACE.atkFill, 0.96);
+      pillGfx.fillRoundedRect(atkX - pillW / 2, pillY - pillH / 2, pillW, pillH, 5);
+      pillGfx.lineStyle(1, 0xf2e3b3, 0.7);
+      pillGfx.strokeRoundedRect(atkX - pillW / 2, pillY - pillH / 2, pillW, pillH, 5);
+
+      pillGfx.fillStyle(UI_SURFACE.hpFill, 0.96);
+      pillGfx.fillRoundedRect(hpX - pillW / 2, pillY - pillH / 2, pillW, pillH, 5);
+      pillGfx.lineStyle(1, 0xf2e3b3, 0.7);
+      pillGfx.strokeRoundedRect(hpX - pillW / 2, pillY - pillH / 2, pillW, pillH, 5);
+
+      const statFont = `${Math.max(10, Math.round(cardW * 0.115))}px`;
+      const atkText = this.scene.add
+        .text(atkX, pillY, `${def.attack}`, {
+          fontFamily: FONT_NUM,
+          fontSize: statFont,
+          color: "#ffffff",
           fontStyle: "bold",
         })
         .setOrigin(0.5);
-      this.fitText(titleText, cardW - costRadius * 2 - 18, Math.max(8, Math.round(cardW * 0.065)));
-
-      const pieceLabel = catalog?.piece ? `${catalog.piece} ・ ` : "";
-      const statText = this.scene.add
-        .text(0, cardH / 2 - cardH * 0.12, `${pieceLabel}${def.attack} / ${def.life}`, {
-          fontFamily: FONT_BODY,
-          fontSize: `${Math.max(9, Math.round(cardW * 0.09))}px`,
-          color: TEXT_COLOR.health,
+      const hpText = this.scene.add
+        .text(hpX, pillY, `${def.life}`, {
+          fontFamily: FONT_NUM,
+          fontSize: statFont,
+          color: "#e8fff0",
           fontStyle: "bold",
         })
         .setOrigin(0.5);
-      this.fitText(statText, cardW - 14, 8);
+      items.push(pillGfx, atkText, hpText);
 
-      items.push(topBand, bottomBand, costCircle, costText, titleText, statText);
-
+      // Selected badge anchored neatly along bottom of the art window (never hides faces)
       if (selected) {
-        const banner = this.scene.add
-          .rectangle(0, 0, cardW * 0.78, Math.max(24, cardH * 0.16), COLOR.hq, 0.94)
-          .setStrokeStyle(2, COLOR.bgDeep);
-        const bannerText = this.scene.add
-          .text(0, 0, "入替", {
-            fontFamily: FONT_BODY,
-            fontSize: `${Math.max(13, Math.round(cardW * 0.14))}px`,
+        const badgeW = Math.min(artW - 10, Math.max(66, cardW * 0.62));
+        const badgeH = Math.max(20, Math.round(cardH * 0.11));
+        const badgeY = artY + artH / 2 - badgeH / 2 - 6;
+        const badgeGfx = this.scene.add.graphics();
+        badgeGfx.fillStyle(COLOR.hq, 0.96);
+        badgeGfx.fillRoundedRect(-badgeW / 2, badgeY - badgeH / 2, badgeW, badgeH, badgeH / 2);
+        badgeGfx.lineStyle(1.5, 0x0b0e14, 0.85);
+        badgeGfx.strokeRoundedRect(-badgeW / 2, badgeY - badgeH / 2, badgeW, badgeH, badgeH / 2);
+        const badgeLabel = this.scene.add
+          .text(0, badgeY, "入替対象", {
+            fontFamily: FONT_UI,
+            fontSize: `${Math.max(10, Math.round(cardW * 0.095))}px`,
             color: "#0b0e14",
             fontStyle: "bold",
           })
           .setOrigin(0.5);
-        items.push(banner, bannerText);
+        items.push(badgeGfx, badgeLabel);
       }
 
+      items.push(hitZone);
       cardContainer.add(items);
 
-      bg.on("pointerover", () => {
+      hitZone.on("pointerover", () => {
         this.hoveredIndex = index;
         infoText.setText(this.describeCard(index));
         if (!selected) {
           cardContainer.setY(rowY - 8);
-          bg.setStrokeStyle(3, COLOR.accent);
+          redrawCardFrame(true);
         }
       });
-      bg.on("pointerout", () => {
+      hitZone.on("pointerout", () => {
         if (!selected) {
           cardContainer.setY(rowY);
-          bg.setStrokeStyle(2, edgeColor);
+          redrawCardFrame(false);
         }
       });
-      bg.on("pointerup", () => {
+      hitZone.on("pointerup", () => {
         this.callbacks.onToggleCard(index);
       });
 
@@ -267,28 +361,23 @@ export class MulliganOverlay {
     });
 
     const selectedCount = this.selectedIndices.size;
-    const btnY = Math.min(height - (compact ? 26 : 42), infoY + (compact ? 32 : 46));
-    const btnW = Math.min(260, width - 48);
+    const btnY = Math.min(height - (compact ? 26 : 42), infoY + (compact ? 38 : 54));
+    const btnW = Math.min(276, width - 48);
     const btnH = compact ? 36 : 44;
     const btnLabelText = selectedCount === 0 ? "このまま開始" : `${selectedCount}枚入れ替えて開始`;
 
-    const confirmBtn = this.scene.add
-      .rectangle(width / 2, btnY, btnW, btnH, selectedCount > 0 ? COLOR.hq : COLOR.accent)
-      .setStrokeStyle(2, COLOR.ink)
-      .setInteractive({ useHandCursor: true });
-    const confirmLabel = this.scene.add
-      .text(width / 2, btnY, btnLabelText, {
-        fontFamily: FONT_BODY,
-        fontSize: compact ? "14px" : "17px",
-        color: selectedCount > 0 ? "#0b0e14" : TEXT_COLOR.ink,
-        fontStyle: "bold",
-      })
-      .setOrigin(0.5);
-
-    confirmBtn.on("pointerup", () => this.callbacks.onConfirm());
+    this.confirmStyledBtn = new StyledButton(this.scene, width / 2, btnY, {
+      width: btnW,
+      height: btnH,
+      label: btnLabelText,
+      variant: selectedCount > 0 ? "gold" : "primary",
+      fontSize: compact ? "13px" : "16px",
+      radius: 10,
+      onClick: () => this.callbacks.onConfirm(),
+    });
 
     this.confirmButtonPos = { x: width / 2, y: btnY };
-    this.container.add([confirmBtn, confirmLabel]);
+    this.container.add(this.confirmStyledBtn.container);
   }
 
   private fitText(text: Phaser.GameObjects.Text, maxWidth: number, minSize: number): void {
@@ -309,9 +398,10 @@ export class MulliganOverlay {
     const def = handCard.definition;
     const catalog = CARD_BY_ID[def.cardId];
     if (!catalog) {
-      return `${def.displayName} (${def.manaCost}) ATK ${def.attack} / HP ${def.life}`;
+      return `${def.displayName} (Cost ${def.manaCost}) ATK ${def.attack} / HP ${def.life}`;
     }
     const moveInfo = catalog.movement ?? "";
-    return `${catalog.name} [Cost ${catalog.cost} / ${catalog.attack}/${catalog.health}] ${moveInfo}`;
+    const atkInfo = catalog.attackRange ? ` / 攻撃: ${catalog.attackRange}` : "";
+    return `${catalog.name} [Cost ${catalog.cost} ・ ${catalog.attack}/${catalog.health}]  ${moveInfo}${atkInfo}`;
   }
 }

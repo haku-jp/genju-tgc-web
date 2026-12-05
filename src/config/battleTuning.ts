@@ -27,9 +27,9 @@ export const ANIM_TIMING = {
 } as const;
 
 export const HAND_LAYOUT = {
-  maxFanAngleDeg: 18,
+  maxFanAngleDeg: 13,
   cardRatio: 7 / 5,
-  dragScale: 1.1,
+  dragScale: 1.08,
   dragThresholdPx: 6,
-  artInsetRatio: 0.05,
+  artInsetRatio: 0.06,
 } as const;
