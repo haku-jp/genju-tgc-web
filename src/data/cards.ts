@@ -33,31 +33,32 @@ export interface CardDef {
   role?: string;
   flavorText?: string;
   art: string | null;
+  fullArt: string | null;
 }
 
-type RawCardDef = Omit<CardDef, "art">;
+type RawCardDef = Omit<CardDef, "art" | "fullArt">;
 
 const ART_BY_ID: Partial<Record<string, string | null>> = {
-  "GENJU-001": "GENJU-001.jpg",
-  "GENJU-002": "GENJU-002.jpg",
-  "GENJU-003": "GENJU-003.jpg",
-  "GENJU-004": "GENJU-004.png",
-  "GENJU-005": "GENJU-005.png",
-  "GENJU-006": "GENJU-006.png",
-  "GENJU-007": "GENJU-007.png",
-  "GENJU-008": "GENJU-008.png",
-  "GENJU-009": "GENJU-009.png",
-  "GENJU-010": "GENJU-010.png",
-  "SPELL-001": "SPELL-001.png",
-  "SPELL-002": "SPELL-002.png",
-  "SPELL-003": "SPELL-003.png",
-  "SPELL-004": "SPELL-004.png",
-  "SPELL-005": "SPELL-005.jpg",
-  "SPELL-006": "SPELL-006.jpg",
-  "SPELL-007": "SPELL-007.png",
-  "SPELL-008": "SPELL-008.jpg",
-  "SPELL-009": "SPELL-009.jpg",
-  "SPELL-010": "SPELL-010.jpg",
+  "GENJU-001": "GENJU-001.webp",
+  "GENJU-002": "GENJU-002.webp",
+  "GENJU-003": "GENJU-003.webp",
+  "GENJU-004": "GENJU-004.webp",
+  "GENJU-005": "GENJU-005.webp",
+  "GENJU-006": "GENJU-006.webp",
+  "GENJU-007": "GENJU-007.webp",
+  "GENJU-008": "GENJU-008.webp",
+  "GENJU-009": "GENJU-009.webp",
+  "GENJU-010": "GENJU-010.webp",
+  "SPELL-001": "SPELL-001.webp",
+  "SPELL-002": "SPELL-002.webp",
+  "SPELL-003": "SPELL-003.webp",
+  "SPELL-004": "SPELL-004.webp",
+  "SPELL-005": "SPELL-005.webp",
+  "SPELL-006": "SPELL-006.webp",
+  "SPELL-007": "SPELL-007.webp",
+  "SPELL-008": "SPELL-008.webp",
+  "SPELL-009": "SPELL-009.webp",
+  "SPELL-010": "SPELL-010.webp",
 };
 
 const withArt = (card: RawCardDef): CardDef => {
@@ -66,6 +67,7 @@ const withArt = (card: RawCardDef): CardDef => {
   return {
     ...card,
     art: artFile ? `${import.meta.env.BASE_URL}cards/${artFile}` : null,
+    fullArt: artFile ? `${import.meta.env.BASE_URL}cards/full/${artFile}` : null,
   };
 };
 

@@ -1,45 +1,23 @@
 # 画像アセットの置き場所と命名規約
 
-Vite の `public/` 配下に置く。バンドルされず `/<パス>` でそのまま配信されるので、
-Phaser のローダーは「slug = ファイル名」だけで自動的に読み込める。
-**ファイル名は必ずカードの slug と一致させる**こと（slug一覧は
-`Docs/cards/README.md`。正典データは `Docs/cards/`）。
+Vite の `public/` 配下に置き、Phaser / React からは必ず `import.meta.env.BASE_URL` を前置して読み込む（GitHub Pages のサブパス配信 `/genju-tgc-web/` 対応）。
 
-## フォルダと命名
+## フォルダと命名（カードID方式・WebP最適化）
 
-### `public/cards/` — カードイラスト（アート窓に入る絵）
-推奨サイズはいずれも 1024×1536（縦・約2:3）、形式 PNG。
+### `public/cards/` — カードイラスト
+- 通常表示用（長辺最大 512px / WebP）: `public/cards/<CARD_ID>.webp`
+  - 幻獣: `GENJU-001.webp` 〜 `GENJU-011.webp`
+  - 魔術: `SPELL-001.webp` 〜 `SPELL-010.webp`
+- 拡大詳細用（長辺最大 960px / WebP）: `public/cards/full/<CARD_ID>.webp`
+- 絵に**文字（名前・コスト・数値）を焼き込まない**。枠・テキストは UI 側で描画する。
 
-幻獣（10）:
-`koran.png` / `korantan.png` / `korangarth.png` / `mimiruku.png` /
-`luminabachi.png` / `hanakage.png` / `tsuchigumori.png` / `aohire.png` /
-`yorunomiko.png` / `hibashira.png`
+### `public/generals/` — 盤外の将軍ポートレート（最大 512×512 / WebP）
+| ファイル名 | 用途 |
+|---|---|
+| `player-commander.webp` | 自軍将軍ポートレート |
+| `enemy-commander.webp` | 敵軍将軍ポートレート |
 
-魔術・装備:
-スターター魔術10種＋装備は `Docs/cards/` の確定後に slug を採番して追記する。
-（当面のプレイアブルは幻獣10＋スターター魔術が中心）
-
-- 絵に**文字（名前・コスト・数値）を焼き込まない**。枠とテキストはUI側で描く。
-- アート窓は縦長。フチまで描く（フルブリード）でOK、中央に主題を寄せる。
-- `koran` / `korantan` / `korangarth` は legacy回収済アートを当面の仮絵に使える。
-
-### `public/generals/` — 盤外の将軍ポートレート
-| ファイル名 | 用途 | 推奨サイズ | 形式 |
-|---|---|---|---|
-| `player.png` | 自軍将軍（胸像） | 1024×1024 | PNG（背景透過が望ましい） |
-| `enemy.png` | 敵軍将軍（対の構図） | 1024×1024 | PNG（背景透過が望ましい） |
-
-### `public/bg/` — 戦場背景
-| ファイル名 | 用途 | 推奨サイズ | 形式 |
-|---|---|---|---|
-| `battlefield.png` | 対戦盤の背景（横・約16:10） | 1536×1024 | PNG/JPG |
-
-## 共通アートディレクション（確定）
-
-重厚な王道ファンタジー、"Guild Archive"（西洋ファンタジーの書庫／卓上）テイスト。
-やや暗めで陰影強め。`#0B0E14` 基調に `#E8C870`（金）の温かい差し色。
-
-## 解像度の根拠
-
-表示は横画面1280px基準。カード幅≈画面の12%≈154px、拡大時≈40%≈512px。
-2倍解像度を見込んで原寸は長辺1024〜1536を推奨（縮小はきれい、拡大は粗くなるため大きめ厳守）。
+### `public/bg/` — 戦場背景（16:9 横長・最大 1600×900 / WebP）
+| ファイル名 | 用途 |
+|---|---|
+| `battlefield.webp` | 対戦盤の背景（Guild Archive 卓上風） |

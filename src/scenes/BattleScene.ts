@@ -1,12 +1,13 @@
 import Phaser from "phaser";
 import { chooseNextAiAction } from "../ai/heuristicAi";
+import { Sfx } from "../audio/Sfx";
 import { ANIM_TIMING } from "../config/battleTuning";
 import { createInitialBattleState } from "../core/factory";
 import { createSeededRng, createSeededShuffle } from "../core/rng";
 import { canAttackHeadquarters, getLegalAttackCells } from "../core/rules.attack";
 import { getLegalMoveCells } from "../core/rules.move";
 import { MAX_UNITS_PER_SIDE, getLegalSummonCells } from "../core/rules.summon";
-import { BattleState, BoardPosition, CardDefinition, Owner } from "../core/state";
+import { BattleState, BoardPosition, CardDefinition, Owner, Unit } from "../core/state";
 import { getWinner } from "../core/winloss";
 import { BattleController } from "../controller/BattleController";
 import type { BattleBridge, BattleSetup } from "../game/bridge";
@@ -18,6 +19,8 @@ import { CardZoomOverlay } from "../view/CardZoomOverlay";
 import { HandView } from "../view/HandView";
 import { Hud } from "../view/Hud";
 import { MulliganOverlay } from "../view/MulliganOverlay";
+import { OrientationGate } from "../view/OrientationGate";
+import { Vfx } from "../view/Vfx";
 import { COLOR } from "../view/theme";
 
 function samePosition(a: BoardPosition, b: BoardPosition): boolean {
@@ -25,8 +28,9 @@ function samePosition(a: BoardPosition, b: BoardPosition): boolean {
 }
 
 const COMMANDER_ASSETS = new Map<string, string>([
-  ["player-commander", `${import.meta.env.BASE_URL}generals/player-commander.png`],
-  ["enemy-commander", `${import.meta.env.BASE_URL}generals/enemy-commander.png`],
+  ["player-commander", `${import.meta.env.BASE_URL}generals/player-commander.webp`],
+  ["enemy-commander", `${import.meta.env.BASE_URL}generals/enemy-commander.webp`],
+  ["battlefield-bg", `${import.meta.env.BASE_URL}bg/battlefield.webp`],
 ]);
 
 function nonEmptyDeck(deck: CardDefinition[] | undefined): CardDefinition[] | undefined {
@@ -53,10 +57,13 @@ function collectArtAssets(state: BattleState): Map<string, string> {
 export class BattleScene extends Phaser.Scene {
   private controller!: BattleController;
   private animationQueue!: AnimationQueue;
+  private sfx!: Sfx;
+  private vfx!: Vfx;
   private boardView!: BoardView;
   private handView!: HandView;
   private cardZoomOverlay!: CardZoomOverlay;
   private mulliganOverlay!: MulliganOverlay;
+  private orientationGate!: OrientationGate;
   private hud!: Hud;
   private bridge?: BattleBridge;
   private alive = false;
@@ -105,6 +112,8 @@ export class BattleScene extends Phaser.Scene {
       this.controller.applyMulligan("player", [], this.shuffleFn);
     }
 
+    this.sfx = new Sfx();
+    this.vfx = new Vfx(this);
     this.animationQueue = new AnimationQueue((busy) => {
       if (!this.alive) {
         return;
@@ -113,12 +122,17 @@ export class BattleScene extends Phaser.Scene {
       this.updateQaHook();
     });
 
-    this.boardView = new BoardView(this, {
-      canInteract: () => this.canPlayerInteract() && !this.isMulliganActive(),
-      onCellTap: (pos) => this.handleCellTap(pos),
-      onUnitTap: (unitId, owner, pos) => this.handleUnitTap(unitId, owner, pos),
-      onAttackEnemyHq: () => this.handleAttackEnemyHq(),
-    });
+    this.boardView = new BoardView(
+      this,
+      {
+        canInteract: () => this.canPlayerInteract() && !this.isMulliganActive(),
+        onCellTap: (pos) => this.handleCellTap(pos),
+        onUnitTap: (unitId, owner, pos) => this.handleUnitTap(unitId, owner, pos),
+        onUnitHover: (unit) => this.handleBoardUnitHover(unit),
+        onAttackEnemyHq: () => this.handleAttackEnemyHq(),
+      },
+      this.vfx,
+    );
 
     this.cardZoomOverlay = new CardZoomOverlay(this, () => this.updateQaHook());
 
@@ -153,14 +167,22 @@ export class BattleScene extends Phaser.Scene {
       onDragEnd: (card, handIndex, x, y) => this.handleDragEnd(card, handIndex, x, y),
     });
 
-    this.hud = new Hud(this, {
-      canInteract: () => this.canPlayerInteract() && !this.isMulliganActive(),
-      onEndTurn: () => this.handleEndTurn(),
-      onAttackEnemyHq: () => this.handleAttackEnemyHq(),
-    });
+    this.hud = new Hud(
+      this,
+      {
+        canInteract: () => this.canPlayerInteract() && !this.isMulliganActive(),
+        onEndTurn: () => this.handleEndTurn(),
+        onAttackEnemyHq: () => this.handleAttackEnemyHq(),
+        onToggleMute: () => this.sfx.toggleMute(),
+      },
+      this.sfx.isMuted(),
+    );
+
+    this.orientationGate = new OrientationGate(this, () => this.updateQaHook());
 
     this.input.on("pointerdown", this.handleGlobalPointerDown, this);
     this.render();
+    this.orientationGate.updateLayout(this.scale.width, this.scale.height);
     this.loadCardArt(this.controller.getState());
 
     this.scale.on("resize", this.handleResize, this);
@@ -182,6 +204,18 @@ export class BattleScene extends Phaser.Scene {
     if (this.alive && this.controller.getState().currentTurn === "enemy") {
       this.enemyFastForward = true;
     }
+  }
+
+  private handleBoardUnitHover(unit: Unit | null): void {
+    if (!this.alive) {
+      return;
+    }
+    if (unit && !this.isMulliganActive() && !this.orientationGate.isVisible() && this.canPlayerInteract()) {
+      this.cardZoomOverlay.showHoverPreview(unit.definition);
+    } else if (this.handView.getHoveredIndex() === null) {
+      this.cardZoomOverlay.hideHoverPreview();
+    }
+    this.updateQaHook();
   }
 
   private isMulliganActive(): boolean {
@@ -209,6 +243,7 @@ export class BattleScene extends Phaser.Scene {
     const indices = [...this.mulliganSelected];
     this.mulliganSelected.clear();
     this.controller.applyMulligan("player", indices, this.shuffleFn);
+    this.sfx.play("onCardPlay");
     this.render();
   }
 
@@ -218,7 +253,8 @@ export class BattleScene extends Phaser.Scene {
       this.controller.getState().currentTurn === "player" &&
       !this.controller.isInputLocked() &&
       !this.animationQueue.isBusy &&
-      !this.cardZoomOverlay.isBlockingInput()
+      !this.cardZoomOverlay.isBlockingInput() &&
+      !this.orientationGate?.isVisible()
     );
   }
 
@@ -231,6 +267,8 @@ export class BattleScene extends Phaser.Scene {
     this.handView?.destroy();
     this.hud?.destroy();
     this.mulliganOverlay?.destroy();
+    this.orientationGate?.destroy();
+    this.vfx?.destroy();
     this.cardZoomOverlay?.destroy();
     this.cleanupQaHook();
   }
@@ -258,6 +296,7 @@ export class BattleScene extends Phaser.Scene {
       zoomOpen: this.cardZoomOverlay.getIsOpen(),
       hoverPreviewOpen: this.cardZoomOverlay.getIsHoverPreviewOpen(),
       hoveredHandIndex: this.handView.getHoveredIndex(),
+      orientationGateVisible: this.orientationGate?.isVisible() ?? false,
       isMulligan: this.isMulliganActive(),
       mulligan: this.mulliganOverlay.getDebugInfo(),
       boardLayout: this.boardView.getLayout(),
@@ -348,6 +387,7 @@ export class BattleScene extends Phaser.Scene {
       hasRemainingActions,
       canAttackEnemyHq: this.canAttackEnemyHq,
       isMulligan,
+      isMuted: this.sfx.isMuted(),
     });
     this.updateQaHook();
   }
@@ -417,6 +457,9 @@ export class BattleScene extends Phaser.Scene {
     }
     const damage = attacker?.definition.attack ?? 1;
     void this.animationQueue.enqueue(async () => {
+      this.sfx.play("onAttackHit");
+      this.sfx.play("onDamage");
+      this.hud.flashCommanderDamage("enemy");
       await this.boardView.animateHqAttackAsync(attackerId, "enemy", damage);
       if (!this.alive) {
         return;
@@ -440,6 +483,7 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
     void this.animationQueue.enqueue(async () => {
+      this.sfx.play("onMove");
       await this.boardView.animateMoveAsync(unitId, from, target);
       if (this.alive) {
         this.render();
@@ -454,6 +498,8 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
     void this.animationQueue.enqueue(async () => {
+      this.sfx.play("onAttackHit");
+      this.sfx.play("onDamage");
       await this.boardView.animateAttackAsync(attackerId, targetId, result.actions);
       if (!this.alive) {
         return;
@@ -484,6 +530,7 @@ export class BattleScene extends Phaser.Scene {
     const result = target ? this.controller.trySummon("player", handIndex, target) : { ok: false as const };
 
     if (result.ok) {
+      this.sfx.play("onCardPlay");
       const summonAction = result.actions.find((a) => a.type === "summon");
       void this.animationQueue.enqueue(
         () =>
@@ -495,6 +542,7 @@ export class BattleScene extends Phaser.Scene {
               }
               this.render();
               if (summonAction?.unitId) {
+                this.sfx.play("onSummon");
                 await this.boardView.playSpawnPopAsync(summonAction.unitId);
               }
               resolve();
@@ -516,6 +564,7 @@ export class BattleScene extends Phaser.Scene {
     if (!result.ok) {
       return;
     }
+    this.sfx.play("onTurnEnd");
     this.render();
     if (this.checkGameOver()) {
       return;
@@ -528,7 +577,6 @@ export class BattleScene extends Phaser.Scene {
     const turnStartedAt = performance.now();
 
     void this.animationQueue.enqueue(async () => {
-      // Auto-resolve enemy mulligan on its first turn (replace high-cost cards >= 4).
       const initState = this.controller.getState();
       if (!initState.mulliganDone.enemy && initState.turnNumber <= 2) {
         const replaceIndices = initState.enemyHand
@@ -559,6 +607,7 @@ export class BattleScene extends Phaser.Scene {
         const action = chooseNextAiAction(state, "enemy", this.rng);
         if (action.type === "endTurn") {
           this.controller.endTurn("enemy");
+          this.sfx.play("onTurnEnd");
           this.render();
           this.checkGameOver();
           return;
@@ -569,6 +618,7 @@ export class BattleScene extends Phaser.Scene {
           if (!res.ok) {
             break;
           }
+          this.sfx.play("onSummon");
           this.render();
           const summonAction = res.actions.find((a) => a.type === "summon");
           if (summonAction?.unitId && !this.enemyFastForward) {
@@ -583,6 +633,7 @@ export class BattleScene extends Phaser.Scene {
           if (!res.ok) {
             break;
           }
+          this.sfx.play("onMove");
           if (!this.enemyFastForward) {
             await this.boardView.animateMoveAsync(action.unitId, unit.position, action.target);
           }
@@ -594,6 +645,8 @@ export class BattleScene extends Phaser.Scene {
           if (!res.ok) {
             break;
           }
+          this.sfx.play("onAttackHit");
+          this.sfx.play("onDamage");
           if (!this.enemyFastForward) {
             await this.boardView.animateAttackAsync(action.attackerId, action.targetId, res.actions);
           }
@@ -610,6 +663,9 @@ export class BattleScene extends Phaser.Scene {
           if (!res.ok) {
             break;
           }
+          this.sfx.play("onAttackHit");
+          this.sfx.play("onDamage");
+          this.hud.flashCommanderDamage("player");
           if (!this.enemyFastForward) {
             await this.boardView.animateHqAttackAsync(
               action.attackerId,
@@ -629,6 +685,7 @@ export class BattleScene extends Phaser.Scene {
 
       if (this.alive && this.controller.getState().currentTurn === "enemy") {
         this.controller.endTurn("enemy");
+        this.sfx.play("onTurnEnd");
         this.render();
         this.checkGameOver();
       }
@@ -645,6 +702,7 @@ export class BattleScene extends Phaser.Scene {
     const state = this.controller.getState();
     const winner = getWinner(state);
     if (winner) {
+      this.sfx.play(winner === "player" ? "onWin" : "onLose");
       this.bridge?.onBattleEnd?.({ winner, turnNumber: state.turnNumber });
       this.scene.start("Result", { winner });
       return true;
@@ -655,6 +713,7 @@ export class BattleScene extends Phaser.Scene {
   private handleResize(): void {
     if (this.alive) {
       this.mulliganOverlay.resize();
+      this.orientationGate.updateLayout(this.scale.width, this.scale.height);
       this.render();
     }
   }

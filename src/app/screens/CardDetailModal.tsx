@@ -146,7 +146,7 @@ export function CardDetailModal({ card, onClose }: { card: CardDef; onClose(): v
         >
           {card.art ? (
             <img
-              src={card.art}
+              src={card.fullArt ?? card.art}
               alt={card.name}
               style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
             />

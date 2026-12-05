@@ -101,6 +101,7 @@ async function getBattleSnapshot(page) {
       zoomOpen: g.zoomOpen,
       hoverPreviewOpen: g.hoverPreviewOpen,
       hoveredHandIndex: g.hoveredHandIndex,
+      orientationGateVisible: g.orientationGateVisible,
       isMulligan: g.isMulligan,
       mulligan: g.mulligan,
       turnNumber: g.state.turnNumber,
@@ -343,6 +344,11 @@ try {
     const mobilePort = await getBattleSnapshot(page);
     await page.screenshot({ path: path.join(outDir, "mobile-390x844-battle.png") });
 
+    const orientationGateVerified =
+      pcInit?.orientationGateVisible === false &&
+      mobileLand?.orientationGateVisible === false &&
+      mobilePort?.orientationGateVisible === true;
+
     const report = {
       strictMode,
       usePreview,
@@ -356,6 +362,7 @@ try {
             minCardTop: pcInit.minCardTop,
             handBoardOverlapPx: pcInit.handBoardOverlapPx,
             tileSize: pcInit.boardLayout.tileSize,
+            orientationGateVisible: pcInit.orientationGateVisible,
           }
         : null,
       mobileLand: mobileLand
@@ -364,6 +371,7 @@ try {
             minCardTop: mobileLand.minCardTop,
             handBoardOverlapPx: mobileLand.handBoardOverlapPx,
             tileSize: mobileLand.boardLayout.tileSize,
+            orientationGateVisible: mobileLand.orientationGateVisible,
           }
         : null,
       mobilePort: mobilePort
@@ -372,6 +380,7 @@ try {
             minCardTop: mobilePort.minCardTop,
             handBoardOverlapPx: mobilePort.handBoardOverlapPx,
             tileSize: mobilePort.boardLayout.tileSize,
+            orientationGateVisible: mobilePort.orientationGateVisible,
           }
         : null,
       interactions: {
@@ -383,6 +392,7 @@ try {
         moveVerified,
         endTurnVerified,
         aiActedVerified,
+        orientationGateVerified,
       },
     };
 
@@ -406,7 +416,8 @@ try {
         !summonVerified ||
         !moveVerified ||
         !endTurnVerified ||
-        !aiActedVerified
+        !aiActedVerified ||
+        !orientationGateVerified
       ) {
         throw new Error(`Strict interaction check failed: ${JSON.stringify(report.interactions)}`);
       }

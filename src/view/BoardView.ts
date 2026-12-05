@@ -1,5 +1,5 @@
-// Renders the 6x6 board, units, ready/acted states, and clickable HQ banner.
-// Positions and timings come from computeBattleLayout() and battleTuning.ts.
+// Renders the battlefield background, 6x6 board, UnitView art tokens, VFX, and
+// clickable HQ banner. Positions and timings come from computeBattleLayout() and battleTuning.ts.
 
 import Phaser from "phaser";
 import { ANIM_TIMING } from "../config/battleTuning";
@@ -14,7 +14,9 @@ import {
 } from "../core/state";
 import { BattleAction } from "../core/result";
 import { computeBattleLayout } from "./layout";
-import { COLOR, FONT_FAMILY, LAYOUT, TEXT_COLOR } from "./theme";
+import { UnitView } from "./UnitView";
+import { Vfx } from "./Vfx";
+import { COLOR, FONT_FAMILY, TEXT_COLOR } from "./theme";
 
 export interface BoardLayout {
   originX: number;
@@ -26,6 +28,7 @@ export interface BoardViewCallbacks {
   canInteract?(): boolean;
   onCellTap(pos: BoardPosition): void;
   onUnitTap(unitId: string, owner: Owner, pos: BoardPosition): void;
+  onUnitHover?(unit: Unit | null): void;
   onAttackEnemyHq?(): void;
 }
 
@@ -36,18 +39,23 @@ export interface BoardRenderOptions {
 
 export class BoardView {
   private readonly scene: Phaser.Scene;
+  private readonly bgContainer: Phaser.GameObjects.Container;
   private readonly container: Phaser.GameObjects.Container;
   private readonly highlightContainer: Phaser.GameObjects.Container;
   private readonly callbacks?: BoardViewCallbacks;
+  private readonly vfx?: Vfx;
   private highlightTween?: Phaser.Tweens.Tween;
+  private unitViews: UnitView[] = [];
   private layout: BoardLayout = { originX: 0, originY: 0, tileSize: 0 };
   private enemyHqTargetBg?: Phaser.GameObjects.Rectangle;
   private enemyHqLine?: Phaser.GameObjects.Rectangle;
   private enemyHqLabel?: Phaser.GameObjects.Text;
 
-  constructor(scene: Phaser.Scene, callbacks?: BoardViewCallbacks) {
+  constructor(scene: Phaser.Scene, callbacks?: BoardViewCallbacks, vfx?: Vfx) {
     this.scene = scene;
     this.callbacks = callbacks;
+    this.vfx = vfx;
+    this.bgContainer = scene.add.container(0, 0).setDepth(-100);
     this.container = scene.add.container(0, 0);
     this.highlightContainer = scene.add.container(0, 0);
   }
@@ -149,10 +157,14 @@ export class BoardView {
 
   playSpawnPopAsync(unitId: string): Promise<void> {
     return new Promise((resolve) => {
-      const unitContainer = this.container.getByName(unitId) as Phaser.GameObjects.Container | null;
+      const unitView = this.unitViews.find((uv) => uv.unit.unitId === unitId);
+      const unitContainer = unitView?.container ?? (this.container.getByName(unitId) as Phaser.GameObjects.Container | null);
       if (!unitContainer) {
         resolve();
         return;
+      }
+      if (unitView) {
+        this.vfx?.playSummonImpact(unitContainer.x, unitContainer.y, unitView.unit.owner);
       }
       unitContainer.setScale(1.15);
       this.scene.tweens.add({
@@ -167,12 +179,16 @@ export class BoardView {
 
   animateMoveAsync(unitId: string, from: BoardPosition, to: BoardPosition): Promise<void> {
     return new Promise((resolve) => {
-      const unitContainer = this.container.getByName(unitId) as Phaser.GameObjects.Container | null;
+      const unitView = this.unitViews.find((uv) => uv.unit.unitId === unitId);
+      const unitContainer = unitView?.container ?? (this.container.getByName(unitId) as Phaser.GameObjects.Container | null);
       if (!unitContainer) {
         resolve();
         return;
       }
+      const start = this.cellCenter(from);
       const dest = this.cellCenter(to);
+      this.vfx?.playMoveTrail(start.x, start.y, dest.x, dest.y, unitView?.unit.owner ?? "player");
+
       const distance = Math.max(1, Math.abs(from.row - to.row) + Math.abs(from.col - to.col));
       this.scene.tweens.add({
         targets: unitContainer,
@@ -196,8 +212,10 @@ export class BoardView {
 
       const originX = attackerContainer.x;
       const originY = attackerContainer.y;
-      const lungeX = originX + (targetContainer.x - originX) * 0.35;
-      const lungeY = originY + (targetContainer.y - originY) * 0.35;
+      const targetX = targetContainer.x;
+      const targetY = targetContainer.y;
+      const lungeX = originX + (targetX - originX) * 0.35;
+      const lungeY = originY + (targetY - originY) * 0.35;
 
       this.scene.tweens.add({
         targets: attackerContainer,
@@ -206,6 +224,7 @@ export class BoardView {
         duration: ANIM_TIMING.lungeMs,
         ease: "Quad.easeOut",
         onComplete: () => {
+          this.vfx?.playAttackSlash(originX, originY, targetX, targetY);
           this.scene.tweens.add({
             targets: attackerContainer,
             x: originX,
@@ -231,6 +250,7 @@ export class BoardView {
       const hqY = targetOwner === "enemy" ? originY - 8 : originY + tileSize * BOARD_ROWS + 8;
 
       if (!attackerContainer) {
+        this.vfx?.playHqHit(hqX, hqY);
         this.spawnHqPopup(hqX, hqY, amount);
         this.shake(ANIM_TIMING.shakeHqPx);
         this.scene.time.delayedCall(ANIM_TIMING.lungeMs, () => resolve());
@@ -257,6 +277,7 @@ export class BoardView {
             ease: "Quad.easeOut",
           });
           this.scene.time.delayedCall(ANIM_TIMING.hitstopMs, () => {
+            this.vfx?.playHqHit(hqX, hqY);
             this.spawnHqPopup(hqX, hqY, amount);
             this.shake(ANIM_TIMING.shakeHqPx);
             this.scene.time.delayedCall(ANIM_TIMING.lungeMs, () => resolve());
@@ -267,9 +288,13 @@ export class BoardView {
   }
 
   render(state: BattleState, options: BoardRenderOptions = {}): void {
+    this.unitViews.forEach((uv) => uv.destroy());
+    this.unitViews = [];
     this.container.removeAll(true);
     this.layout = this.computeLayout();
 
+    this.drawBattlefieldBackground();
+    this.drawBoardFrame();
     this.drawTiles(state);
     this.drawHeadquarters();
     this.setEnemyHqTargetable(Boolean(options.canAttackEnemyHq));
@@ -289,6 +314,38 @@ export class BoardView {
     return this.callbacks?.canInteract ? this.callbacks.canInteract() : true;
   }
 
+  private drawBattlefieldBackground(): void {
+    this.bgContainer.removeAll(true);
+    const width = this.scene.scale.width;
+    const height = this.scene.scale.height;
+
+    if (this.scene.textures.exists("battlefield-bg")) {
+      const bg = this.scene.add.image(width / 2, height / 2, "battlefield-bg");
+      const scale = Math.max(width / bg.width, height / bg.height);
+      bg.setScale(scale);
+      const veil = this.scene.add.rectangle(0, 0, width, height, 0x080b12, 0.42).setOrigin(0, 0);
+      this.bgContainer.add([bg, veil]);
+    } else {
+      const fallbackBg = this.scene.add.rectangle(0, 0, width, height, COLOR.bgDeep).setOrigin(0, 0);
+      this.bgContainer.add(fallbackBg);
+    }
+  }
+
+  private drawBoardFrame(): void {
+    const { originX, originY, tileSize } = this.layout;
+    const boardW = tileSize * BOARD_COLS;
+    const boardH = tileSize * BOARD_ROWS;
+    const pad = 6;
+
+    const dropShadow = this.scene.add
+      .rectangle(originX + boardW / 2, originY + boardH / 2 + 4, boardW + pad * 2 + 4, boardH + pad * 2 + 4, 0x04060a, 0.72);
+    const outerFrame = this.scene.add
+      .rectangle(originX + boardW / 2, originY + boardH / 2, boardW + pad * 2, boardH + pad * 2, 0x0e131d, 0.92)
+      .setStrokeStyle(2, 0x3a465c);
+
+    this.container.add([dropShadow, outerFrame]);
+  }
+
   private drawTiles(state: BattleState): void {
     const { tileSize } = this.layout;
 
@@ -304,6 +361,7 @@ export class BoardView {
             tileSize - 2,
             tileSize - 2,
             isLight ? COLOR.tileLight : COLOR.tileDark,
+            0.94,
           )
           .setStrokeStyle(1, COLOR.tileBorder);
         const zoneTint =
@@ -313,13 +371,26 @@ export class BoardView {
             ? undefined
             : this.scene.add
                 .rectangle(center.x, center.y, tileSize - 2, tileSize - 2, zoneTint)
-                .setAlpha(0.06);
+                .setAlpha(row === 0 ? 0.1 : 0.06);
+
         const topHighlight = this.scene.add
           .rectangle(center.x, center.y - tileSize / 2 + 1, tileSize - 2, 2, COLOR.muted)
-          .setAlpha(0.22);
+          .setAlpha(0.24);
         const bottomShadow = this.scene.add
           .rectangle(center.x, center.y + tileSize / 2 - 1, tileSize - 2, 3, COLOR.bgDeep)
-          .setAlpha(0.55);
+          .setAlpha(0.6);
+
+        const items: Phaser.GameObjects.GameObject[] = zoneOverlay
+          ? [tile, zoneOverlay, topHighlight, bottomShadow]
+          : [tile, topHighlight, bottomShadow];
+
+        // Mark row 0 (frontline-backrow HQ strike line) with subtle golden trim.
+        if (row === 0) {
+          const strikeTrim = this.scene.add
+            .rectangle(center.x, center.y - tileSize / 2 + 2, tileSize - 6, 2, COLOR.hq)
+            .setAlpha(0.45);
+          items.push(strikeTrim);
+        }
 
         const occupied = state.units.some((u) => u.position.row === row && u.position.col === col);
         if (this.callbacks && !occupied) {
@@ -332,11 +403,7 @@ export class BoardView {
           });
         }
 
-        this.container.add(
-          zoneOverlay
-            ? [tile, zoneOverlay, topHighlight, bottomShadow]
-            : [tile, topHighlight, bottomShadow],
-        );
+        this.container.add(items);
       }
     }
   }
@@ -349,7 +416,7 @@ export class BoardView {
     const bottomY = originY + tileSize * BOARD_ROWS;
 
     this.enemyHqTargetBg = this.scene.add
-      .rectangle(cx, topY - 12, Math.max(140, boardW * 0.54), 20, COLOR.panel, 0);
+      .rectangle(cx, topY - 14, Math.max(148, boardW * 0.56), 20, COLOR.panel, 0);
     this.enemyHqTargetBg.on("pointerup", () => {
       if (!this.canInteract()) {
         return;
@@ -358,10 +425,10 @@ export class BoardView {
     });
 
     this.enemyHqLine = this.scene.add
-      .rectangle(cx, topY - 4, boardW * 0.5, 3, COLOR.hq)
-      .setAlpha(0.75);
+      .rectangle(cx, topY - 6, boardW * 0.52, 3, COLOR.hq)
+      .setAlpha(0.8);
     this.enemyHqLabel = this.scene.add
-      .text(cx, topY - 14, "敵本陣", {
+      .text(cx, topY - 16, "敵本陣", {
         fontFamily: FONT_FAMILY,
         fontSize: "12px",
         color: TEXT_COLOR.hq,
@@ -369,10 +436,10 @@ export class BoardView {
       })
       .setOrigin(0.5);
     const playerLine = this.scene.add
-      .rectangle(cx, bottomY + 4, boardW * 0.5, 3, COLOR.hq)
-      .setAlpha(0.75);
+      .rectangle(cx, bottomY + 6, boardW * 0.52, 3, COLOR.hq)
+      .setAlpha(0.8);
     const playerLabel = this.scene.add
-      .text(cx, bottomY + 14, "自本陣", {
+      .text(cx, bottomY + 16, "自本陣", {
         fontFamily: FONT_FAMILY,
         fontSize: "12px",
         color: TEXT_COLOR.hq,
@@ -389,59 +456,30 @@ export class BoardView {
   }
 
   private drawUnits(state: BattleState, readyUnitIds?: ReadonlySet<string>): void {
-    for (const unit of state.units) {
-      this.drawUnit(unit, state, readyUnitIds);
-    }
-  }
-
-  private drawUnit(unit: Unit, state: BattleState, readyUnitIds?: ReadonlySet<string>): void {
     const { tileSize } = this.layout;
-    const center = this.cellCenter(unit.position);
-    const size = tileSize * LAYOUT.unitFraction;
-    const fill = unit.owner === "player" ? COLOR.playerUnit : COLOR.enemyUnit;
+    for (const unit of state.units) {
+      const center = this.cellCenter(unit.position);
+      const isFriendlyTurn = state.currentTurn === "player" && unit.owner === "player";
+      const isReady = isFriendlyTurn && (readyUnitIds ? readyUnitIds.has(unit.unitId) : true);
 
-    const unitContainer = this.scene.add.container(center.x, center.y).setName(unit.unitId);
-
-    const isFriendlyTurn = state.currentTurn === "player" && unit.owner === "player";
-    const isReady = isFriendlyTurn && (readyUnitIds ? readyUnitIds.has(unit.unitId) : true);
-    const strokeColor = isFriendlyTurn ? (isReady ? COLOR.accent : COLOR.muted) : COLOR.ink;
-    const strokeWidth = isReady ? 3 : 2;
-    unitContainer.setAlpha(isFriendlyTurn && !isReady ? 0.65 : 1);
-
-    const token = this.scene.add
-      .rectangle(0, 0, size, size, fill)
-      .setStrokeStyle(strokeWidth, strokeColor);
-
-    const name = this.scene.add
-      .text(0, -size * 0.28, unit.definition.displayName, {
-        fontFamily: FONT_FAMILY,
-        fontSize: `${Math.max(9, Math.round(tileSize * 0.16))}px`,
-        color: TEXT_COLOR.ink,
-      })
-      .setOrigin(0.5);
-
-    const stats = this.scene.add
-      .text(0, size * 0.26, `${unit.definition.attack} / ${unit.currentLife}`, {
-        fontFamily: FONT_FAMILY,
-        fontSize: `${Math.max(10, Math.round(tileSize * 0.2))}px`,
-        color: TEXT_COLOR.ink,
-        fontStyle: "bold",
-      })
-      .setOrigin(0.5);
-
-    unitContainer.add([token, name, stats]);
-
-    if (this.callbacks) {
-      token.setInteractive();
-      token.on("pointerup", () => {
-        if (!this.canInteract()) {
-          return;
-        }
-        this.callbacks!.onUnitTap(unit.unitId, unit.owner, unit.position);
-      });
+      const unitView = new UnitView(
+        this.scene,
+        unit,
+        center,
+        tileSize,
+        isReady,
+        isFriendlyTurn,
+        this.callbacks
+          ? {
+              canInteract: () => this.canInteract(),
+              onTap: (u) => this.callbacks!.onUnitTap(u.unitId, u.owner, u.position),
+              onHoverChange: (u) => this.callbacks?.onUnitHover?.(u),
+            }
+          : undefined,
+      );
+      this.container.add(unitView.container);
+      this.unitViews.push(unitView);
     }
-
-    this.container.add(unitContainer);
   }
 
   private spawnHqPopup(x: number, y: number, amount: number): void {
@@ -509,10 +547,14 @@ export class BoardView {
       }
     };
     for (const unitId of deathIds) {
-      const unitContainer = this.container.getByName(unitId);
+      const unitView = this.unitViews.find((uv) => uv.unit.unitId === unitId);
+      const unitContainer = unitView?.container ?? this.container.getByName(unitId);
       if (!unitContainer) {
         settle();
         continue;
+      }
+      if (unitView && unitContainer instanceof Phaser.GameObjects.Container) {
+        this.vfx?.playDeathDissolve(unitContainer.x, unitContainer.y, unitView.unit.owner);
       }
       this.scene.tweens.add({
         targets: unitContainer,
@@ -525,7 +567,10 @@ export class BoardView {
 
   destroy(): void {
     this.highlightTween?.stop();
+    this.unitViews.forEach((uv) => uv.destroy());
+    this.unitViews = [];
     this.highlightContainer.destroy(true);
     this.container.destroy(true);
+    this.bgContainer.destroy(true);
   }
 }
