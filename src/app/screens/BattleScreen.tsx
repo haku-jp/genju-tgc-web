@@ -49,6 +49,8 @@ export function BattleScreen() {
           position: "fixed",
           right: 12,
           top: 6,
+          minWidth: 88,
+          width: "auto",
           height: 30,
           minHeight: 30,
           padding: "0 14px",

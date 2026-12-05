@@ -293,7 +293,7 @@ export class Hud {
     this.topBarBg.setPosition(zone.topBar.x, zone.topBar.y).setSize(zone.topBar.width, zone.topBar.height);
     this.turnLabel.setPosition(14, zone.topBar.height / 2);
 
-    const muteX = width - 172;
+    const muteX = width - 152;
     const muteY = zone.topBar.height / 2;
     this.muteButton.setPosition(muteX, muteY);
     this.muteLabel.setPosition(muteX, muteY);
