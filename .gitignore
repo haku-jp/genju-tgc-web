@@ -4,8 +4,9 @@ dist/
 .vite/
 coverage/
 
-# Playwright investigation screenshots (scratch)
+# Playwright investigation & QA screenshots (scratch)
 investigate-shots/
+.qa-artifacts/
 
 # OS / editor noise
 .DS_Store

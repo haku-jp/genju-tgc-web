@@ -39,7 +39,7 @@ export const LAYOUT = {
   unitFraction: 0.82,
 } as const;
 
-export const FONT_FAMILY = "system-ui, sans-serif";
-export const FONT_TITLE = '"Zen Old Mincho", serif';
-export const FONT_BODY = '"Shippori Mincho", serif';
-export const FONT_NUM = '"Cinzel", serif';
+export const FONT_FAMILY = '"Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", system-ui, sans-serif';
+export const FONT_TITLE = '"Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", Georgia, serif';
+export const FONT_BODY = '"Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", Georgia, serif';
+export const FONT_NUM = 'Georgia, "Times New Roman", serif';
