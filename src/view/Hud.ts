@@ -151,6 +151,16 @@ export class Hud {
     this.attackHqLabel.setPosition(width - 80, trayTop - 78);
   }
 
+  getButtonPositions(): {
+    endTurn: { x: number; y: number };
+    attackHq: { x: number; y: number };
+  } {
+    return {
+      endTurn: { x: this.endTurnButton.x, y: this.endTurnButton.y },
+      attackHq: { x: this.attackHqButton.x, y: this.attackHqButton.y },
+    };
+  }
+
   /** Highlights the attack-HQ button when the current selection can use it. */
   setAttackEnemyHqAvailable(available: boolean): void {
     this.attackHqButton.setFillStyle(available ? COLOR.danger : COLOR.muted);

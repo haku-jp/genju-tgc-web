@@ -23,6 +23,19 @@ export class HandView {
     this.container = scene.add.container(0, 0);
   }
 
+  getCardBounds(): Array<{
+    index: number;
+    cardId: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    top: number;
+    bottom: number;
+  }> {
+    return this.cards.map((card) => card.getDebugBounds());
+  }
+
   render(state: BattleState, owner: Owner = "player"): void {
     this.cards.forEach((card) => card.destroy());
     this.cards = [];

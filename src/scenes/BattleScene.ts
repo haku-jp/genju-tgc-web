@@ -11,6 +11,8 @@ import { HandView } from "../view/HandView";
 import { CardView } from "../view/CardView";
 import { CardZoomOverlay } from "../view/CardZoomOverlay";
 import { Hud } from "../view/Hud";
+import { getQaParams } from "../game/qaParams";
+import { createSeededShuffle } from "../core/rng";
 import { COLOR } from "../view/theme";
 
 function samePosition(a: BoardPosition, b: BoardPosition): boolean {
@@ -75,10 +77,12 @@ export class BattleScene extends Phaser.Scene {
 
   create(): void {
     const setup = this.registry.get("battleSetup") as BattleSetup | undefined;
+    const qaParams = getQaParams();
     this.cameras.main.setBackgroundColor("#0b0e14");
     const initialState = createInitialBattleState({
       playerDeck: nonEmptyDeck(setup?.playerDeck),
       enemyDeck: nonEmptyDeck(setup?.enemyDeck),
+      shuffle: qaParams.seed !== undefined ? createSeededShuffle(qaParams.seed) : undefined,
     });
     this.controller = new BattleController(initialState);
     this.boardView = new BoardView(this, {
@@ -87,7 +91,10 @@ export class BattleScene extends Phaser.Scene {
     });
     this.cardZoomOverlay = new CardZoomOverlay(this);
     this.handView = new HandView(this, {
-      onTap: (handCard) => this.cardZoomOverlay.show(handCard.definition),
+      onTap: (handCard) => {
+        this.cardZoomOverlay.show(handCard.definition);
+        this.updateQaHook();
+      },
       onDragStart: (handIndex) => this.handleDragStart(handIndex),
       onDragMove: () => {
         // Legal cells are highlighted for the whole drag; per-cell hover
@@ -103,7 +110,34 @@ export class BattleScene extends Phaser.Scene {
     this.loadCardArt(initialState);
 
     this.scale.on("resize", this.handleResize, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanupQaHook, this);
+    this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanupQaHook, this);
     document.fonts.ready.then(() => this.render());
+  }
+
+  private cleanupQaHook(): void {
+    const win = window as unknown as { __GENJU__?: { ready: boolean } };
+    if (win.__GENJU__) {
+      win.__GENJU__ = { ...win.__GENJU__, ready: false };
+    }
+  }
+
+  private updateQaHook(): void {
+    if (!getQaParams().qa || typeof window === "undefined") {
+      return;
+    }
+    const win = window as unknown as Record<string, unknown>;
+    win.__GENJU__ = {
+      ready: true,
+      scene: "Battle",
+      state: this.controller.getState(),
+      isBusy: false,
+      zoomOpen: this.cardZoomOverlay.getIsOpen(),
+      boardLayout: this.boardView.getLayout(),
+      cellCenter: (row: number, col: number) => this.boardView.cellCenter({ row, col }),
+      handCards: this.handView.getCardBounds(),
+      buttons: this.hud.getButtonPositions(),
+    };
   }
 
   private loadCardArt(state: BattleState): void {
@@ -127,6 +161,7 @@ export class BattleScene extends Phaser.Scene {
     this.boardView.render(state);
     this.handView.render(state);
     this.hud.render(state);
+    this.updateQaHook();
   }
 
   private clearSelection(): void {

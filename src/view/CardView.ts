@@ -210,6 +210,23 @@ export class CardView {
     });
   }
 
+  getDebugBounds(): { index: number; cardId: string; x: number; y: number; width: number; height: number; top: number; bottom: number } {
+    const x = this.container.x;
+    const y = this.container.y;
+    const width = this.width * this.container.scaleX;
+    const height = this.height * this.container.scaleY;
+    return {
+      index: this.handIndex,
+      cardId: this.handCard.definition.cardId,
+      x,
+      y,
+      width,
+      height,
+      top: y - height / 2,
+      bottom: y + height / 2,
+    };
+  }
+
   destroy(): void {
     if (CardView.pointerOwner === this) {
       CardView.pointerOwner = null;

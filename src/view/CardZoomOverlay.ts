@@ -71,6 +71,10 @@ export class CardZoomOverlay {
     });
   }
 
+  getIsOpen(): boolean {
+    return this.isOpen;
+  }
+
   show(definition: CardDefinition): void {
     this.layout(definition);
     this.container.setVisible(true);
