@@ -1,39 +1,12 @@
 import { useState } from "react";
-import { CARDS, type CardDef, type CardType, type Rarity } from "../../data/cards";
+import { CARDS, type CardDef } from "../../data/cards";
 import { useAppStore } from "../store";
+import { CardDetailModal, RARITY_BORDER, TYPE_BAND, TYPE_LABEL } from "./CardDetailModal";
 import { buttonStyle, screenStyle } from "./styles";
 
 const text = {
   title: "\u30b3\u30ec\u30af\u30b7\u30e7\u30f3\uff08\u56f3\u9451\uff09",
   backToLobby: "\u30ed\u30d3\u30fc\u3078\u623b\u308b",
-  genju: "\u5e7b\u7363",
-  spell: "\u9b54\u8853",
-  equip: "\u88c5\u5099",
-  close: "\u9589\u3058\u308b",
-  target: "\u5bfe\u8c61",
-  piece: "\u99d2\u7a2e",
-  movement: "\u79fb\u52d5",
-  effect: "\u52b9\u679c",
-  flavor: "\u30d5\u30ec\u30fc\u30d0\u30fc",
-};
-
-const rarityBorder: Record<Rarity, string> = {
-  I: "#f2e3b3",
-  L: "#e8c870",
-  R: "#3da9fc",
-  S: "#8b97a6",
-};
-
-const typeLabel: Record<CardType, string> = {
-  genju: text.genju,
-  spell: text.spell,
-  equip: text.equip,
-};
-
-const typeBand: Record<CardType, string> = {
-  genju: "#2f6f4f",
-  spell: "#3da9fc",
-  equip: "#e8c870",
 };
 
 export function CollectionScreen() {
@@ -81,7 +54,7 @@ export function CollectionScreen() {
         ))}
       </div>
 
-      {selectedCard && <CardDetail card={selectedCard} onClose={() => setSelectedCard(null)} />}
+      {selectedCard && <CardDetailModal card={selectedCard} onClose={() => setSelectedCard(null)} />}
     </section>
   );
 }
@@ -101,7 +74,7 @@ function CardTile({ card, onClick }: CardTileProps) {
         width: "100%",
         minHeight: 250,
         boxSizing: "border-box",
-        border: `2px solid ${rarityBorder[card.rarity]}`,
+        border: `2px solid ${RARITY_BORDER[card.rarity]}`,
         borderRadius: 8,
         background: "#141a24",
         color: "#e8e0d0",
@@ -144,13 +117,13 @@ function CardTile({ card, onClick }: CardTileProps) {
           zIndex: 2,
           padding: "3px 7px",
           borderRadius: 999,
-          background: typeBand[card.type],
+          background: TYPE_BAND[card.type],
           color: card.type === "equip" ? "#0b0e14" : "#ffffff",
           fontSize: 12,
           fontWeight: 900,
         }}
       >
-        {typeLabel[card.type]}
+        {TYPE_LABEL[card.type]}
       </div>
       <div
         style={{
@@ -206,137 +179,5 @@ function CardTile({ card, onClick }: CardTileProps) {
         )}
       </div>
     </button>
-  );
-}
-
-interface CardDetailProps {
-  card: CardDef;
-  onClose(): void;
-}
-
-function CardDetail({ card, onClose }: CardDetailProps) {
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 20,
-        background: "rgba(0,0,0,0.72)",
-        display: "grid",
-        placeItems: "center",
-        padding: 20,
-      }}
-    >
-      <article
-        onClick={(event) => event.stopPropagation()}
-        style={{
-          width: "min(760px, 100%)",
-          maxHeight: "min(760px, 92vh)",
-          overflowY: "auto",
-          border: `2px solid ${rarityBorder[card.rarity]}`,
-          borderRadius: 8,
-          background: "#141a24",
-          color: "#e8e0d0",
-          boxShadow: "0 24px 70px rgba(0,0,0,0.55)",
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))",
-          gap: 18,
-          padding: 18,
-        }}
-      >
-        <div
-          style={{
-            aspectRatio: "5 / 7",
-            border: "1px solid #2a3344",
-            borderRadius: 6,
-            background: "#0b0e14",
-            overflow: "hidden",
-            display: "grid",
-            placeItems: "center",
-          }}
-        >
-          {card.art ? (
-            <img
-              src={card.art}
-              alt={card.name}
-              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-            />
-          ) : (
-            <span style={{ color: "#8b97a6", fontSize: 18, fontWeight: 800 }}>No Art</span>
-          )}
-        </div>
-        <div style={{ display: "grid", gap: 12, alignContent: "start", minWidth: 0 }}>
-          <div style={{ display: "flex", alignItems: "start", justifyContent: "space-between", gap: 12 }}>
-            <div>
-              <h2 style={{ margin: 0, fontSize: 28, lineHeight: 1.15 }}>{card.name}</h2>
-              <div style={{ marginTop: 6, color: "#8b97a6", fontSize: 13 }}>{card.id}</div>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={text.close}
-              style={{
-                width: 36,
-                height: 36,
-                border: "1px solid #2a3344",
-                borderRadius: 6,
-                background: "#0b0e14",
-                color: "#e8e0d0",
-                cursor: "pointer",
-                fontSize: 22,
-                lineHeight: 1,
-              }}
-            >
-              x
-            </button>
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            <DetailPill label="Cost" value={String(card.cost)} />
-            <DetailPill label="Type" value={typeLabel[card.type]} />
-            <DetailPill label="Rare" value={card.rarity} />
-            {card.type === "genju" && <DetailPill label="ATK" value={String(card.attack)} />}
-            {card.type === "genju" && <DetailPill label="HP" value={String(card.health)} />}
-          </div>
-          {card.subtype && <p style={{ margin: 0, color: "#8b97a6", fontSize: 13 }}>{card.subtype}</p>}
-          {card.type === "genju" && card.piece && <DetailText title={text.piece} text={card.piece} />}
-          {card.type === "genju" && card.movement && <DetailText title={text.movement} text={card.movement} />}
-          {card.target && <DetailText title={text.target} text={card.target} />}
-          <DetailText title={text.effect} text={card.rulesText} />
-          {card.flavorText && <DetailText title={text.flavor} text={card.flavorText} muted />}
-        </div>
-      </article>
-    </div>
-  );
-}
-
-function DetailPill({ label, value }: { label: string; value: string }) {
-  return (
-    <span
-      style={{
-        border: "1px solid #2a3344",
-        borderRadius: 999,
-        background: "#0b0e14",
-        padding: "5px 9px",
-        fontSize: 13,
-        fontWeight: 800,
-      }}
-    >
-      <span style={{ color: "#8b97a6", marginRight: 5 }}>{label}</span>
-      {value}
-    </span>
-  );
-}
-
-function DetailText({ title, text, muted = false }: { title: string; text: string; muted?: boolean }) {
-  return (
-    <section style={{ display: "grid", gap: 5 }}>
-      <h3 style={{ margin: 0, color: "#3da9fc", fontSize: 13 }}>{title}</h3>
-      <p style={{ margin: 0, lineHeight: 1.6, color: muted ? "#8b97a6" : "#e8e0d0", fontSize: 14 }}>
-        {text}
-      </p>
-    </section>
   );
 }

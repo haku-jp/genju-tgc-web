@@ -99,6 +99,10 @@ async function getBattleSnapshot(page) {
       scene: g.scene,
       isBusy: g.isBusy,
       zoomOpen: g.zoomOpen,
+      hoverPreviewOpen: g.hoverPreviewOpen,
+      hoveredHandIndex: g.hoveredHandIndex,
+      isMulligan: g.isMulligan,
+      mulligan: g.mulligan,
       turnNumber: g.state.turnNumber,
       currentTurn: g.state.currentTurn,
       playerMana: g.state.playerMana,
@@ -133,7 +137,7 @@ const server = startServer();
 const errors = [];
 
 try {
-  const targetUrl = `${origin}${basePath}?qa=1&seed=101&skipMulligan=1`;
+  const targetUrl = `${origin}${basePath}?qa=1&seed=101`;
   await waitForServer(`${origin}${basePath}`);
 
   const browser = await chromium.launch({
@@ -174,12 +178,48 @@ try {
     await page.getByRole("button", { name: "対戦" }).waitFor({ timeout: 10000 });
     await page.screenshot({ path: path.join(outDir, "pc-1280x800-lobby.png") });
 
+    // 1) Deck Builder preview verification
+    await page.getByRole("button", { name: "デッキ" }).click();
+    await page.locator('[aria-label="カードプレビュー"]').waitFor({ timeout: 10000 });
+    const previewCardBtn = page.getByRole("button", { name: /コランガース|コランタン|ミミルク/ }).first();
+    await previewCardBtn.hover();
+    await page.waitForTimeout(200);
+    const deckPreviewText = await page.locator('[aria-label="カードプレビュー"]').textContent();
+    const deckPreviewVerified = Boolean(deckPreviewText && deckPreviewText.includes("効果"));
+    await page.screenshot({ path: path.join(outDir, "pc-1280x800-deck-preview.png") });
+    await page.getByRole("button", { name: "ロビーへ戻る" }).click();
+    await page.getByRole("button", { name: "対戦" }).waitFor({ timeout: 10000 });
+
+    // 2) Enter Battle & verify Horizontal Mulligan Overlay
     await page.getByRole("button", { name: "対戦" }).click();
     await enterBattle(page, 1280, 800);
-    await page.waitForTimeout(300);
+    await page.waitForFunction(() => Boolean(window.__GENJU__?.mulligan?.active), null, { timeout: 5000 });
+    const mulliganStart = await getBattleSnapshot(page);
+    let mulliganVerified = false;
+    if (mulliganStart?.mulligan?.cards?.length > 0 && mulliganStart.mulligan.confirmButton) {
+      const firstCard = mulliganStart.mulligan.cards[0];
+      await page.mouse.click(firstCard.x, firstCard.y);
+      await page.waitForFunction(() => Boolean(window.__GENJU__?.mulligan?.cards?.[0]?.selected), null, {
+        timeout: 3000,
+      });
+      await page.screenshot({ path: path.join(outDir, "pc-1280x800-mulligan.png") });
+      await page.mouse.click(
+        mulliganStart.mulligan.confirmButton.x,
+        mulliganStart.mulligan.confirmButton.y,
+      );
+      await page.waitForFunction(
+        () => Boolean(window.__GENJU__ && !window.__GENJU__.mulligan?.active && window.__GENJU__.handCards.length === 5),
+        null,
+        { timeout: 4000 },
+      );
+      mulliganVerified = true;
+    }
+
+    await page.waitForTimeout(250);
     const pcInit = await getBattleSnapshot(page);
     await page.screenshot({ path: path.join(outDir, "pc-1280x800-battle-init.png") });
 
+    let hoverPreviewVerified = false;
     let zoomVerified = false;
     let summonVerified = false;
     let moveVerified = false;
@@ -187,7 +227,16 @@ try {
     let aiActedVerified = false;
 
     if (pcInit?.playableCard) {
-      // Tap card to verify zoom open + close without bleedthrough
+      // 3) Hover hand card to verify highlight + enlarged non-blocking preview
+      await page.mouse.move(pcInit.playableCard.hitX, pcInit.playableCard.hitY);
+      await page.waitForTimeout(200);
+      const duringHover = await getBattleSnapshot(page);
+      hoverPreviewVerified = Boolean(
+        duringHover?.hoverPreviewOpen && duringHover?.hoveredHandIndex !== null,
+      );
+      await page.screenshot({ path: path.join(outDir, "pc-1280x800-battle-hover.png") });
+
+      // Tap card to verify modal zoom open + close without bleedthrough
       await page.mouse.click(pcInit.playableCard.hitX, pcInit.playableCard.hitY);
       await page.waitForTimeout(250);
       const duringZoom = await getBattleSnapshot(page);
@@ -326,6 +375,9 @@ try {
           }
         : null,
       interactions: {
+        deckPreviewVerified,
+        mulliganVerified,
+        hoverPreviewVerified,
         zoomVerified,
         summonVerified,
         moveVerified,
@@ -346,7 +398,16 @@ try {
       if ((mobileLand?.handBoardOverlapPx ?? 1) > 0) {
         throw new Error(`Mobile 844x390 hand overlaps board by ${mobileLand?.handBoardOverlapPx}px`);
       }
-      if (!zoomVerified || !summonVerified || !moveVerified || !endTurnVerified || !aiActedVerified) {
+      if (
+        !deckPreviewVerified ||
+        !mulliganVerified ||
+        !hoverPreviewVerified ||
+        !zoomVerified ||
+        !summonVerified ||
+        !moveVerified ||
+        !endTurnVerified ||
+        !aiActedVerified
+      ) {
         throw new Error(`Strict interaction check failed: ${JSON.stringify(report.interactions)}`);
       }
     }

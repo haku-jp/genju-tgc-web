@@ -9,7 +9,6 @@ import { COLOR, FONT_FAMILY, TEXT_COLOR } from "./theme";
 export interface HudCallbacks {
   onEndTurn(): void;
   onAttackEnemyHq(): void;
-  onConfirmMulligan?(): void;
   canInteract?(): boolean;
 }
 
@@ -17,7 +16,6 @@ export interface HudRenderOptions {
   readonly hasRemainingActions?: boolean;
   readonly canAttackEnemyHq?: boolean;
   readonly isMulligan?: boolean;
-  readonly mulliganSelectedCount?: number;
 }
 
 interface StatusPanel {
@@ -50,10 +48,6 @@ export class Hud {
   private readonly endTurnLabel: Phaser.GameObjects.Text;
   private readonly attackHqButton: Phaser.GameObjects.Rectangle;
   private readonly attackHqLabel: Phaser.GameObjects.Text;
-  private readonly mulliganBar: Phaser.GameObjects.Container;
-  private readonly mulliganText: Phaser.GameObjects.Text;
-  private readonly mulliganButton: Phaser.GameObjects.Rectangle;
-  private readonly mulliganButtonLabel: Phaser.GameObjects.Text;
   private enemyPanelAttackable = false;
 
   constructor(scene: Phaser.Scene, callbacks: HudCallbacks) {
@@ -124,39 +118,9 @@ export class Hud {
       this.callbacks.onAttackEnemyHq();
     });
 
-    this.mulliganBar = scene.add.container(0, 0).setVisible(false);
-    this.mulliganText = scene.add
-      .text(-54, 0, "交換する手札を選択", {
-        fontFamily: FONT_FAMILY,
-        fontSize: "12px",
-        color: TEXT_COLOR.hq,
-        fontStyle: "bold",
-      })
-      .setOrigin(0.5);
-    this.mulliganButton = scene.add
-      .rectangle(66, 0, 94, 28, COLOR.hq)
-      .setStrokeStyle(1.5, COLOR.ink)
-      .setInteractive({ useHandCursor: true })
-      .on("pointerup", () => {
-        if (this.callbacks.canInteract && !this.callbacks.canInteract()) {
-          return;
-        }
-        this.callbacks.onConfirmMulligan?.();
-      });
-    this.mulliganButtonLabel = scene.add
-      .text(66, 0, "手札確定", {
-        fontFamily: FONT_FAMILY,
-        fontSize: "12px",
-        color: "#0b0e14",
-        fontStyle: "bold",
-      })
-      .setOrigin(0.5);
-    this.mulliganBar.add([this.mulliganText, this.mulliganButton, this.mulliganButtonLabel]);
-
     this.container.add([
       this.topBarBg,
       this.turnLabel,
-      this.mulliganBar,
       this.enemyPanel.container,
       this.playerPanel.container,
       this.endTurnButton,
@@ -278,9 +242,6 @@ export class Hud {
     this.topBarBg.setPosition(zone.topBar.x, zone.topBar.y).setSize(zone.topBar.width, zone.topBar.height);
     this.turnLabel.setPosition(14, zone.topBar.height / 2);
 
-    const mulliganX = zone.isLandscape ? Math.min(width - 220, width * 0.56) : width * 0.52;
-    this.mulliganBar.setPosition(mulliganX, zone.topBar.height / 2);
-
     if (zone.isLandscape) {
       const panelW = zone.leftCol.width;
       const panelH = Math.min(62, Math.max(46, Math.floor((zone.leftCol.height - 28) / 2)));
@@ -332,15 +293,10 @@ export class Hud {
   getButtonPositions(): {
     endTurn: { x: number; y: number };
     attackHq: { x: number; y: number };
-    confirmMulligan: { x: number; y: number };
   } {
     return {
       endTurn: { x: this.endTurnButton.x, y: this.endTurnButton.y },
       attackHq: { x: this.attackHqButton.x, y: this.attackHqButton.y },
-      confirmMulligan: {
-        x: this.mulliganBar.x + this.mulliganButton.x,
-        y: this.mulliganBar.y + this.mulliganButton.y,
-      },
     };
   }
 
@@ -369,11 +325,6 @@ export class Hud {
 
     const isPlayerTurn = state.currentTurn === "player";
     const isMulligan = Boolean(options.isMulligan);
-    this.mulliganBar.setVisible(isMulligan);
-    if (isMulligan) {
-      const count = options.mulliganSelectedCount ?? 0;
-      this.mulliganText.setText(`入替選択 (${count}枚)`);
-    }
 
     this.playerPanel.panelRect.setStrokeStyle(isPlayerTurn ? 2 : 1, isPlayerTurn ? COLOR.accent : COLOR.tileBorder);
     if (!options.canAttackEnemyHq) {

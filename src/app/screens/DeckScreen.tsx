@@ -1,10 +1,11 @@
-import { useEffect, useMemo, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { CARD_BY_ID, CARDS, type CardDef, type Rarity } from "../../data/cards";
 import { isCardImplementedInBattle } from "../../game/catalogToCore";
 import { DECK_SIZE, deckCount, validateDeck } from "../save/deck";
 import { useSaveStore } from "../save/store";
 import type { Deck, DeckEntry } from "../save/types";
 import { useAppStore } from "../store";
+import { CardDetailModal, CardPreviewBody, RARITY_BORDER } from "./CardDetailModal";
 import { buttonStyle, screenStyle } from "./styles";
 
 const COPY_LIMIT: Record<Rarity, number> = {
@@ -17,13 +18,6 @@ const COPY_LIMIT: Record<Rarity, number> = {
 const DECK_TOTAL_LIMIT: Partial<Record<Rarity, number>> = {
   I: 1,
   L: 3,
-};
-
-const rarityBorder: Record<Rarity, string> = {
-  I: "#f2e3b3",
-  L: "#e8c870",
-  R: "#3da9fc",
-  S: "#8b97a6",
 };
 
 const panelStyle: CSSProperties = {
@@ -45,6 +39,17 @@ const iconButtonStyle: CSSProperties = {
   background: "#0b0e14",
   color: "#e8e0d0",
   font: "900 18px system-ui, sans-serif",
+  cursor: "pointer",
+};
+
+const detailButtonStyle: CSSProperties = {
+  height: 30,
+  padding: "0 8px",
+  border: "1px solid #2a3344",
+  borderRadius: 6,
+  background: "#141a24",
+  color: "#e8c870",
+  font: "700 11px system-ui, sans-serif",
   cursor: "pointer",
 };
 
@@ -75,6 +80,14 @@ export function DeckScreen() {
   const totalCount = deck ? deckCount(deck) : 0;
   const ownedCards = useMemo(() => CARDS.filter((card) => (collection[card.id] ?? 0) > 0), [collection]);
 
+  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
+  const [pinnedCardId, setPinnedCardId] = useState<string | null>(null);
+  const [modalCard, setModalCard] = useState<CardDef | null>(null);
+
+  const activePreviewId =
+    hoveredCardId ?? pinnedCardId ?? deck?.cards[0]?.cardId ?? ownedCards[0]?.id ?? null;
+  const activePreviewCard = activePreviewId ? CARD_BY_ID[activePreviewId] ?? null : null;
+
   const updateCards = (nextCards: DeckEntry[]) => {
     if (!deck) {
       return;
@@ -96,6 +109,7 @@ export function DeckScreen() {
       return;
     }
 
+    setPinnedCardId(cardId);
     const existing = deck.cards.find((entry) => entry.cardId === cardId);
     const nextCards = existing
       ? deck.cards.map((entry) => (entry.cardId === cardId ? { ...entry, count: entry.count + 1 } : entry))
@@ -109,6 +123,7 @@ export function DeckScreen() {
       return;
     }
 
+    setPinnedCardId(cardId);
     updateCards(
       deck.cards.map((entry) => (entry.cardId === cardId ? { ...entry, count: entry.count - 1 } : entry)),
     );
@@ -198,32 +213,63 @@ export function DeckScreen() {
           minHeight: 0,
           flex: 1,
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(360px, 100%), 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(260px, 100%), 1fr))",
           gap: 14,
           overflow: "hidden",
         }}
       >
-        <DeckPane deck={deck} canAddCard={canAddCard} onAdd={addCard} onRemove={removeCard} />
-        <CollectionPane cards={ownedCards} collection={collection} canAddCard={canAddCard} onAdd={addCard} />
+        <DeckPane
+          deck={deck}
+          activeCardId={activePreviewCard?.id ?? null}
+          canAddCard={canAddCard}
+          onAdd={addCard}
+          onRemove={removeCard}
+          onHover={setHoveredCardId}
+          onPreview={(card) => {
+            setPinnedCardId(card.id);
+            setModalCard(card);
+          }}
+        />
+        <CollectionPane
+          cards={ownedCards}
+          collection={collection}
+          activeCardId={activePreviewCard?.id ?? null}
+          canAddCard={canAddCard}
+          onAdd={addCard}
+          onHover={setHoveredCardId}
+          onPreview={(card) => {
+            setPinnedCardId(card.id);
+            setModalCard(card);
+          }}
+        />
+        <PreviewPane card={activePreviewCard} onOpenModal={() => activePreviewCard && setModalCard(activePreviewCard)} />
       </div>
+
+      {modalCard && <CardDetailModal card={modalCard} onClose={() => setModalCard(null)} />}
     </section>
   );
 }
 
 function DeckPane({
   deck,
+  activeCardId,
   canAddCard,
   onAdd,
   onRemove,
+  onHover,
+  onPreview,
 }: {
   deck: Deck | null;
+  activeCardId: string | null;
   canAddCard(cardId: string): boolean;
   onAdd(cardId: string): void;
   onRemove(cardId: string): void;
+  onHover(cardId: string | null): void;
+  onPreview(card: CardDef): void;
 }) {
   return (
     <section style={panelStyle}>
-      <PanelHeader title="デッキ" subtitle="編集中の30枚" />
+      <PanelHeader title="デッキ" subtitle="編集中の30枚（ホバーでプレビュー）" />
       <div style={{ minHeight: 0, overflowY: "auto", padding: 12, display: "grid", gap: 8, alignContent: "start" }}>
         {!deck || deck.cards.length === 0 ? (
           <p style={{ margin: 0, color: "#8b97a6", fontSize: 14 }}>コレクションからカードを追加してください。</p>
@@ -233,24 +279,41 @@ function DeckPane({
             if (!card) {
               return null;
             }
+            const isHighlighted = activeCardId === card.id;
 
             return (
               <div
                 key={entry.cardId}
+                onMouseEnter={() => onHover(card.id)}
+                onMouseLeave={() => onHover(null)}
+                onFocus={() => onHover(card.id)}
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "42px 1fr auto auto auto",
+                  gridTemplateColumns: "38px 1fr auto auto auto auto",
                   alignItems: "center",
-                  gap: 8,
+                  gap: 6,
                   minHeight: 48,
-                  border: `1px solid ${rarityBorder[card.rarity]}`,
+                  border: `1px solid ${isHighlighted ? "#e8c870" : RARITY_BORDER[card.rarity]}`,
                   borderRadius: 7,
-                  background: "#0b0e14",
+                  background: isHighlighted ? "#182130" : "#0b0e14",
                   padding: 7,
                 }}
               >
                 <CostBadge cost={card.cost} />
-                <div style={{ minWidth: 0 }}>
+                <button
+                  type="button"
+                  onClick={() => onPreview(card)}
+                  title={`${card.name}の詳細を表示`}
+                  style={{
+                    minWidth: 0,
+                    background: "transparent",
+                    border: "none",
+                    padding: 0,
+                    textAlign: "left",
+                    color: "#e8e0d0",
+                    cursor: "pointer",
+                  }}
+                >
                   <div
                     style={{
                       overflow: "hidden",
@@ -268,8 +331,16 @@ function DeckPane({
                       <span style={{ color: "#e8c870", marginLeft: 6 }}>※魔術はS5/V2対応</span>
                     )}
                   </div>
-                </div>
-                <strong style={{ color: "#e8c870", minWidth: 34, textAlign: "right" }}>x{entry.count}</strong>
+                </button>
+                <button
+                  type="button"
+                  style={detailButtonStyle}
+                  onClick={() => onPreview(card)}
+                  title={`${card.name}を拡大`}
+                >
+                  詳細
+                </button>
+                <strong style={{ color: "#e8c870", minWidth: 28, textAlign: "right" }}>x{entry.count}</strong>
                 <SmallButton label="－" title={`${card.name}を1枚減らす`} onClick={() => onRemove(entry.cardId)} />
                 <SmallButton
                   label="＋"
@@ -289,92 +360,165 @@ function DeckPane({
 function CollectionPane({
   cards,
   collection,
+  activeCardId,
   canAddCard,
   onAdd,
+  onHover,
+  onPreview,
 }: {
   cards: CardDef[];
   collection: Record<string, number>;
+  activeCardId: string | null;
   canAddCard(cardId: string): boolean;
   onAdd(cardId: string): void;
+  onHover(cardId: string | null): void;
+  onPreview(card: CardDef): void;
 }) {
   return (
     <section style={panelStyle}>
-      <PanelHeader title="コレクション" subtitle="所持カード" />
+      <PanelHeader title="コレクション" subtitle="クリックで追加・詳細で拡大" />
       <div
         style={{
           minHeight: 0,
           overflowY: "auto",
           padding: 12,
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))",
           gap: 10,
           alignContent: "start",
         }}
       >
         {cards.map((card) => {
           const canAdd = canAddCard(card.id);
+          const isHighlighted = activeCardId === card.id;
 
           return (
-            <button
+            <div
               key={card.id}
-              type="button"
-              disabled={!canAdd}
-              onClick={() => onAdd(card.id)}
+              onMouseEnter={() => onHover(card.id)}
+              onMouseLeave={() => onHover(null)}
               style={{
-                border: `1px solid ${rarityBorder[card.rarity]}`,
+                position: "relative",
+                border: `1px solid ${isHighlighted ? "#e8c870" : RARITY_BORDER[card.rarity]}`,
                 borderRadius: 8,
-                background: "#0b0e14",
-                color: "#e8e0d0",
-                cursor: canAdd ? "pointer" : "not-allowed",
-                opacity: canAdd ? 1 : 0.5,
-                padding: 8,
+                background: isHighlighted ? "#182130" : "#0b0e14",
                 display: "grid",
-                gridTemplateColumns: "54px 1fr auto",
+                gridTemplateColumns: "1fr auto",
                 alignItems: "center",
-                gap: 8,
-                textAlign: "left",
+                gap: 6,
+                padding: 8,
                 minHeight: 78,
               }}
             >
-              <CardThumb card={card} />
-              <div style={{ minWidth: 0, display: "grid", gap: 3 }}>
-                <div
-                  style={{
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                    fontSize: 13,
-                    fontWeight: 900,
-                  }}
-                >
-                  {card.name}
-                </div>
-                <div style={{ color: "#8b97a6", fontSize: 11 }}>
-                  Cost {card.cost} / 所持 {collection[card.id] ?? 0}
-                  {!isCardImplementedInBattle(card.id) && (
-                    <span style={{ color: "#e8c870", marginLeft: 4 }}>※S5/V2</span>
-                  )}
-                </div>
-              </div>
-              <span
-                aria-hidden="true"
+              <button
+                type="button"
+                disabled={!canAdd}
+                onClick={() => onAdd(card.id)}
+                onFocus={() => onHover(card.id)}
                 style={{
-                  width: 30,
-                  height: 30,
-                  border: "1px solid #3da9fc",
-                  borderRadius: 6,
-                  display: "grid",
-                  placeItems: "center",
+                  background: "transparent",
+                  border: "none",
+                  padding: 0,
                   color: "#e8e0d0",
-                  fontWeight: 900,
-                  fontSize: 18,
+                  cursor: canAdd ? "pointer" : "not-allowed",
+                  opacity: canAdd ? 1 : 0.5,
+                  display: "grid",
+                  gridTemplateColumns: "48px 1fr",
+                  alignItems: "center",
+                  gap: 8,
+                  textAlign: "left",
+                  minWidth: 0,
                 }}
               >
-                ＋
-              </span>
-            </button>
+                <CardThumb card={card} />
+                <div style={{ minWidth: 0, display: "grid", gap: 3 }}>
+                  <div
+                    style={{
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      fontSize: 13,
+                      fontWeight: 900,
+                    }}
+                  >
+                    {card.name}
+                  </div>
+                  <div style={{ color: "#8b97a6", fontSize: 11 }}>
+                    Cost {card.cost} / 所持 {collection[card.id] ?? 0}
+                    {!isCardImplementedInBattle(card.id) && (
+                      <span style={{ color: "#e8c870", marginLeft: 4 }}>※S5/V2</span>
+                    )}
+                  </div>
+                </div>
+              </button>
+              <div style={{ display: "grid", gap: 4, justifyItems: "end" }}>
+                <button
+                  type="button"
+                  style={detailButtonStyle}
+                  onClick={() => onPreview(card)}
+                  title={`${card.name}の詳細を表示`}
+                >
+                  詳細
+                </button>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    color: canAdd ? "#3da9fc" : "#515d6d",
+                    fontWeight: 900,
+                    fontSize: 15,
+                  }}
+                >
+                  ＋
+                </span>
+              </div>
+            </div>
           );
         })}
+      </div>
+    </section>
+  );
+}
+
+function PreviewPane({ card, onOpenModal }: { card: CardDef | null; onOpenModal(): void }) {
+  return (
+    <section style={panelStyle} aria-label="カードプレビュー">
+      <PanelHeader title="カードプレビュー" subtitle={card ? card.name : "未選択"} />
+      <div style={{ minHeight: 0, overflowY: "auto", padding: 12, display: "grid", gap: 12, alignContent: "start" }}>
+        {!card ? (
+          <p style={{ margin: 0, color: "#8b97a6", fontSize: 14 }}>
+            カードにカーソルを合わせるか「詳細」を押すとここに表示されます。
+          </p>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={onOpenModal}
+              title="クリックで拡大表示"
+              style={{
+                border: `2px solid ${RARITY_BORDER[card.rarity]}`,
+                borderRadius: 8,
+                background: "#0b0e14",
+                padding: 4,
+                cursor: "pointer",
+                height: 240,
+                display: "grid",
+                placeItems: "center",
+                overflow: "hidden",
+              }}
+            >
+              {card.art ? (
+                <img
+                  src={card.art}
+                  alt={card.name}
+                  style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                />
+              ) : (
+                <span style={{ color: "#8b97a6", fontSize: 14, fontWeight: 800 }}>No Art</span>
+              )}
+            </button>
+            <CardPreviewBody card={card} compact />
+          </>
+        )}
       </div>
     </section>
   );
@@ -385,15 +529,15 @@ function PanelHeader({ title, subtitle }: { title: string; subtitle: string }) {
     <header
       style={{
         borderBottom: "1px solid #2a3344",
-        padding: "12px 14px",
+        padding: "10px 14px",
         display: "flex",
         alignItems: "baseline",
         justifyContent: "space-between",
         gap: 10,
       }}
     >
-      <h2 style={{ margin: 0, fontSize: 18, lineHeight: 1.2 }}>{title}</h2>
-      <span style={{ color: "#8b97a6", fontSize: 12, fontWeight: 800 }}>{subtitle}</span>
+      <h2 style={{ margin: 0, fontSize: 17, lineHeight: 1.2 }}>{title}</h2>
+      <span style={{ color: "#8b97a6", fontSize: 11, fontWeight: 800 }}>{subtitle}</span>
     </header>
   );
 }
@@ -402,14 +546,14 @@ function CostBadge({ cost }: { cost: number }) {
   return (
     <span
       style={{
-        width: 34,
-        height: 34,
+        width: 30,
+        height: 30,
         borderRadius: 999,
         background: "#3da9fc",
         color: "#ffffff",
         display: "grid",
         placeItems: "center",
-        fontSize: 17,
+        fontSize: 15,
         fontWeight: 900,
         boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
       }}
@@ -423,8 +567,8 @@ function CardThumb({ card }: { card: CardDef }) {
   return (
     <div
       style={{
-        width: 54,
-        height: 62,
+        width: 48,
+        height: 58,
         border: "1px solid #2a3344",
         borderRadius: 5,
         background: "#141a24",

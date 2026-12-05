@@ -17,6 +17,7 @@ import { CardView } from "../view/CardView";
 import { CardZoomOverlay } from "../view/CardZoomOverlay";
 import { HandView } from "../view/HandView";
 import { Hud } from "../view/Hud";
+import { MulliganOverlay } from "../view/MulliganOverlay";
 import { COLOR } from "../view/theme";
 
 function samePosition(a: BoardPosition, b: BoardPosition): boolean {
@@ -55,6 +56,7 @@ export class BattleScene extends Phaser.Scene {
   private boardView!: BoardView;
   private handView!: HandView;
   private cardZoomOverlay!: CardZoomOverlay;
+  private mulliganOverlay!: MulliganOverlay;
   private hud!: Hud;
   private bridge?: BattleBridge;
   private alive = false;
@@ -120,17 +122,29 @@ export class BattleScene extends Phaser.Scene {
 
     this.cardZoomOverlay = new CardZoomOverlay(this, () => this.updateQaHook());
 
+    this.mulliganOverlay = new MulliganOverlay(this, {
+      onToggleCard: (handIndex) => this.toggleMulliganCard(handIndex),
+      onConfirm: () => this.confirmPlayerMulligan(),
+    });
+
     this.handView = new HandView(this, {
-      canInteract: () => this.canPlayerInteract(),
-      onTap: (_handCard, handIndex) => {
-        if (!this.canPlayerInteract()) {
+      canInteract: () => this.canPlayerInteract() && !this.isMulliganActive(),
+      onHoverChange: (handCard) => {
+        if (!this.alive) {
           return;
         }
-        if (this.isMulliganActive()) {
-          this.toggleMulliganCard(handIndex);
+        if (handCard && !this.isMulliganActive() && this.canPlayerInteract()) {
+          this.cardZoomOverlay.showHoverPreview(handCard.definition);
+        } else {
+          this.cardZoomOverlay.hideHoverPreview();
+        }
+        this.updateQaHook();
+      },
+      onTap: (handCard) => {
+        if (!this.canPlayerInteract() || this.isMulliganActive()) {
           return;
         }
-        this.cardZoomOverlay.show(_handCard.definition);
+        this.cardZoomOverlay.show(handCard.definition);
       },
       onDragStart: (handIndex) => this.handleDragStart(handIndex),
       onDragMove: () => {
@@ -140,10 +154,9 @@ export class BattleScene extends Phaser.Scene {
     });
 
     this.hud = new Hud(this, {
-      canInteract: () => this.canPlayerInteract(),
+      canInteract: () => this.canPlayerInteract() && !this.isMulliganActive(),
       onEndTurn: () => this.handleEndTurn(),
       onAttackEnemyHq: () => this.handleAttackEnemyHq(),
-      onConfirmMulligan: () => this.confirmPlayerMulligan(),
     });
 
     this.input.on("pointerdown", this.handleGlobalPointerDown, this);
@@ -217,6 +230,7 @@ export class BattleScene extends Phaser.Scene {
     this.boardView?.destroy();
     this.handView?.destroy();
     this.hud?.destroy();
+    this.mulliganOverlay?.destroy();
     this.cardZoomOverlay?.destroy();
     this.cleanupQaHook();
   }
@@ -242,7 +256,10 @@ export class BattleScene extends Phaser.Scene {
       state: this.controller.getState(),
       isBusy: this.animationQueue.isBusy,
       zoomOpen: this.cardZoomOverlay.getIsOpen(),
+      hoverPreviewOpen: this.cardZoomOverlay.getIsHoverPreviewOpen(),
+      hoveredHandIndex: this.handView.getHoveredIndex(),
       isMulligan: this.isMulliganActive(),
+      mulligan: this.mulliganOverlay.getDebugInfo(),
       boardLayout: this.boardView.getLayout(),
       cellCenter: (row: number, col: number) => this.boardView.cellCenter({ row, col }),
       handCards: this.handView.getCardBounds(),
@@ -318,15 +335,19 @@ export class BattleScene extends Phaser.Scene {
       readyUnitIds,
       canAttackEnemyHq: this.canAttackEnemyHq,
     });
-    this.handView.render(state, "player", {
-      isMulligan,
-      mulliganSelectedIndices: this.mulliganSelected,
-    });
+    if (isMulligan) {
+      this.cardZoomOverlay.hideHoverPreview();
+      this.handView.setVisible(false);
+      this.mulliganOverlay.show(state.playerHand, this.mulliganSelected);
+    } else {
+      this.mulliganOverlay.hide();
+      this.handView.setVisible(true);
+      this.handView.render(state, "player");
+    }
     this.hud.render(state, {
       hasRemainingActions,
       canAttackEnemyHq: this.canAttackEnemyHq,
       isMulligan,
-      mulliganSelectedCount: this.mulliganSelected.size,
     });
     this.updateQaHook();
   }
@@ -446,6 +467,7 @@ export class BattleScene extends Phaser.Scene {
     if (!this.canPlayerInteract() || this.isMulliganActive()) {
       return;
     }
+    this.cardZoomOverlay.hideHoverPreview();
     this.clearSelection();
     const state = this.controller.getState();
     const cells = getLegalSummonCells(state, state.currentTurn);
@@ -488,6 +510,7 @@ export class BattleScene extends Phaser.Scene {
     if (!this.canPlayerInteract() || this.isMulliganActive()) {
       return;
     }
+    this.cardZoomOverlay.hideHoverPreview();
     this.clearSelection();
     const result = this.controller.endTurn("player");
     if (!result.ok) {
@@ -631,6 +654,7 @@ export class BattleScene extends Phaser.Scene {
 
   private handleResize(): void {
     if (this.alive) {
+      this.mulliganOverlay.resize();
       this.render();
     }
   }

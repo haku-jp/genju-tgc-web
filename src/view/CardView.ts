@@ -18,9 +18,9 @@ export interface CardViewDisplayOptions {
 
 export class CardView {
   readonly container: Phaser.GameObjects.Container;
+  readonly handCard: HandCard;
+  readonly handIndex: number;
   private readonly scene: Phaser.Scene;
-  private readonly handCard: HandCard;
-  private readonly handIndex: number;
   private readonly callbacks: CardViewCallbacks;
   private readonly originX: number;
   private readonly originY: number;
@@ -28,11 +28,16 @@ export class CardView {
   private readonly width: number;
   private readonly height: number;
   private readonly allowDrag: boolean;
+  private frame!: Phaser.GameObjects.Rectangle;
+  private defaultFrameColor: number = COLOR.accent;
+  private defaultFrameWidth = 2;
+  private defaultAlpha = 1;
   private pointerDownX = 0;
   private pointerDownY = 0;
   private isPointerDown = false;
   private wasDragged = false;
   private isDisposed = false;
+  private isHovered = false;
 
   constructor(
     scene: Phaser.Scene,
@@ -99,13 +104,16 @@ export class CardView {
     } else if (options.playable === false) {
       frameColor = COLOR.tileBorder;
       frameWidth = 1.5;
-      this.container.setAlpha(0.62);
+      this.defaultAlpha = 0.62;
+      this.container.setAlpha(this.defaultAlpha);
     } else if (options.playable === true) {
       frameColor = COLOR.accent;
       frameWidth = 2.5;
     }
 
-    const frame = this.scene.add.rectangle(0, 0, width, height).setStrokeStyle(frameWidth, frameColor);
+    this.defaultFrameColor = frameColor;
+    this.defaultFrameWidth = frameWidth;
+    this.frame = this.scene.add.rectangle(0, 0, width, height).setStrokeStyle(frameWidth, frameColor);
 
     const cost = this.scene.add
       .text(-width / 2 + width * 0.14, -height / 2 + height * 0.1, `${definition.manaCost}`, {
@@ -139,7 +147,7 @@ export class CardView {
       ...visualObjects,
       topBand,
       bottomBand,
-      frame,
+      this.frame,
       cost,
       name,
       stats,
@@ -163,6 +171,30 @@ export class CardView {
     this.container.add(items);
   }
 
+  setHovered(hovered: boolean): void {
+    if (this.isDisposed || this.isPointerDown || this.isHovered === hovered) {
+      return;
+    }
+    this.isHovered = hovered;
+    if (hovered) {
+      this.container
+        .setDepth(1500)
+        .setAngle(0)
+        .setScale(1.14)
+        .setPosition(this.originX, this.originY - 22)
+        .setAlpha(1);
+      this.frame.setStrokeStyle(3, COLOR.hq);
+    } else {
+      this.container
+        .setDepth(this.handIndex)
+        .setAngle(this.originAngle)
+        .setScale(1)
+        .setPosition(this.originX, this.originY)
+        .setAlpha(this.defaultAlpha);
+      this.frame.setStrokeStyle(this.defaultFrameWidth, this.defaultFrameColor);
+    }
+  }
+
   onPointerDown(pointer: Phaser.Input.Pointer): void {
     if (this.isDisposed) {
       return;
@@ -183,9 +215,12 @@ export class CardView {
     }
     if (!this.wasDragged) {
       this.wasDragged = true;
+      this.isHovered = false;
       this.container.setAngle(0);
       this.container.setScale(HAND_LAYOUT.dragScale);
       this.container.setDepth(2000);
+      this.container.setAlpha(1);
+      this.frame.setStrokeStyle(this.defaultFrameWidth, this.defaultFrameColor);
       this.callbacks.onDragStart(this.handIndex);
     }
     this.container.setPosition(pointer.x, pointer.y);
@@ -234,7 +269,10 @@ export class CardView {
     if (this.isDisposed) {
       return;
     }
+    this.isHovered = false;
     this.container.setDepth(this.handIndex);
+    this.container.setAlpha(this.defaultAlpha);
+    this.frame.setStrokeStyle(this.defaultFrameWidth, this.defaultFrameColor);
     this.scene.tweens.add({
       targets: this.container,
       x: this.originX,
@@ -249,6 +287,7 @@ export class CardView {
   shrinkAndDestroy(onComplete: () => void): void {
     this.isDisposed = true;
     this.isPointerDown = false;
+    this.isHovered = false;
     this.scene.tweens.add({
       targets: this.container,
       scale: 0,
@@ -272,6 +311,7 @@ export class CardView {
     height: number;
     top: number;
     bottom: number;
+    hovered: boolean;
   } {
     const x = this.container.x;
     const y = this.container.y;
@@ -286,12 +326,14 @@ export class CardView {
       height,
       top: y - height / 2,
       bottom: y + height / 2,
+      hovered: this.isHovered,
     };
   }
 
   destroy(): void {
     this.isDisposed = true;
     this.isPointerDown = false;
+    this.isHovered = false;
     this.container.destroy();
   }
 }

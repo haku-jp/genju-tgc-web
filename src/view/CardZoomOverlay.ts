@@ -6,6 +6,7 @@ import { wrapJa } from "./jaWrap";
 import { FONT_BODY, FONT_NUM, FONT_TITLE, TEXT_COLOR } from "./theme";
 
 const OVERLAY_DEPTH = 10000;
+const HOVER_PREVIEW_DEPTH = 9000;
 /** Tall card so the full 2:3 art is shown without vertical cropping. */
 const CARD_RATIO = 2.25; // height / width
 const CARD_WIDTH_FRACTION = 0.42;
@@ -50,12 +51,15 @@ export class CardZoomOverlay {
   private readonly scrim: Phaser.GameObjects.Rectangle;
   private readonly card: Phaser.GameObjects.Container;
   private readonly masks: Phaser.GameObjects.Graphics[] = [];
-  private readonly onVisibilityChange?: (isOpen: boolean) => void;
+  private readonly hoverContainer: Phaser.GameObjects.Container;
+  private readonly hoverMasks: Phaser.GameObjects.Graphics[] = [];
+  private readonly onVisibilityChange?: () => void;
   private isOpen = false;
+  private hoverCardId: string | null = null;
   private openedAt = 0;
   private closedAt = 0;
 
-  constructor(scene: Phaser.Scene, onVisibilityChange?: (isOpen: boolean) => void) {
+  constructor(scene: Phaser.Scene, onVisibilityChange?: () => void) {
     this.scene = scene;
     this.onVisibilityChange = onVisibilityChange;
     this.container = scene.add.container(0, 0).setDepth(OVERLAY_DEPTH).setVisible(false);
@@ -70,13 +74,23 @@ export class CardZoomOverlay {
 
     this.container.add([this.scrim, this.card]);
     this.scene.input.on("pointerup", this.handleClosePointerUp, this);
+
+    // Non-interactive floating hover preview on the right side.
+    this.hoverContainer = scene.add
+      .container(0, 0)
+      .setDepth(HOVER_PREVIEW_DEPTH)
+      .setVisible(false);
   }
 
   getIsOpen(): boolean {
     return this.isOpen;
   }
 
-  /** True while open or during the brief post-close frame window to prevent pointer bleedthrough. */
+  getIsHoverPreviewOpen(): boolean {
+    return this.hoverContainer.visible;
+  }
+
+  /** True while modal zoom is open or during the brief post-close guard window. */
   isBlockingInput(): boolean {
     return this.isOpen || performance.now() - this.closedAt < CLOSE_BLEED_GUARD_MS;
   }
@@ -92,7 +106,8 @@ export class CardZoomOverlay {
   }
 
   show(definition: CardDefinition): void {
-    this.layout(definition);
+    this.hideHoverPreview();
+    this.layoutModal(definition);
     this.container.setVisible(true);
     this.isOpen = true;
     this.openedAt = performance.now();
@@ -103,7 +118,7 @@ export class CardZoomOverlay {
       duration: ANIM_TIMING.zoomMs,
       ease: "Cubic.easeOut",
     });
-    this.onVisibilityChange?.(true);
+    this.onVisibilityChange?.();
   }
 
   close(): void {
@@ -113,18 +128,65 @@ export class CardZoomOverlay {
     this.isOpen = false;
     this.closedAt = performance.now();
     this.container.setVisible(false);
-    this.onVisibilityChange?.(false);
+    this.onVisibilityChange?.();
+  }
+
+  showHoverPreview(definition: CardDefinition): void {
+    if (this.isOpen) {
+      return;
+    }
+    if (this.hoverContainer.visible && this.hoverCardId === definition.cardId) {
+      return;
+    }
+    this.hoverCardId = definition.cardId;
+    const screenWidth = this.scene.scale.width;
+    const screenHeight = this.scene.scale.height;
+
+    const maxH = Math.min(screenHeight * 0.62, 470);
+    let width = Math.min(screenWidth * 0.24, maxH / CARD_RATIO);
+    width = Math.max(width, 150);
+    let height = width * CARD_RATIO;
+    if (height > maxH) {
+      height = maxH;
+      width = height / CARD_RATIO;
+    }
+
+    const cardX = screenWidth - width / 2 - 14;
+    const cardY = Math.max(height / 2 + 48, Math.min(screenHeight * 0.44, screenHeight - height / 2 - 12));
+
+    this.hoverContainer.removeAll(true);
+    this.hoverMasks.splice(0).forEach((mask) => mask.destroy());
+    this.hoverContainer.setPosition(cardX, cardY);
+
+    const nodes = this.buildCardVisual(definition, width, height, cardX, cardY, this.hoverMasks, false);
+    this.hoverContainer.add(nodes);
+    this.hoverContainer.setVisible(true);
+    this.onVisibilityChange?.();
+  }
+
+  hideHoverPreview(): void {
+    if (!this.hoverContainer.visible) {
+      return;
+    }
+    this.hoverCardId = null;
+    this.hoverContainer.setVisible(false);
+    this.hoverContainer.removeAll(true);
+    this.hoverMasks.splice(0).forEach((mask) => mask.destroy());
+    this.onVisibilityChange?.();
   }
 
   destroy(): void {
     this.scene.input.off("pointerup", this.handleClosePointerUp, this);
     this.scrim.off("pointerup", this.handleClosePointerUp, this);
     this.masks.splice(0).forEach((mask) => mask.destroy());
+    this.hoverMasks.splice(0).forEach((mask) => mask.destroy());
     this.card.removeAll(true);
+    this.hoverContainer.removeAll(true);
     this.container.destroy(true);
+    this.hoverContainer.destroy(true);
   }
 
-  private layout(definition: CardDefinition): void {
+  private layoutModal(definition: CardDefinition): void {
     const screenWidth = this.scene.scale.width;
     const screenHeight = this.scene.scale.height;
     this.scrim.setSize(screenWidth, screenHeight);
@@ -132,7 +194,6 @@ export class CardZoomOverlay {
       this.scrim.input.hitArea.setSize(screenWidth, screenHeight);
     }
 
-    // Size the (tall) card and clamp to the screen height.
     let width = screenWidth * CARD_WIDTH_FRACTION;
     let height = width * CARD_RATIO;
     const maxHeight = screenHeight * 0.94;
@@ -140,12 +201,6 @@ export class CardZoomOverlay {
       height = maxHeight;
       width = height / CARD_RATIO;
     }
-    const W = width;
-    const cardTop = -height / 2;
-    const cardLeft = -width / 2;
-    const display = this.displayCard(definition);
-    const edgeColor = RARITY_EDGE[display.rarity] ?? RARITY_EDGE.S;
-    const isGenju = display.type === "genju";
 
     this.card.removeAll(true);
     this.masks.splice(0).forEach((mask) => mask.destroy());
@@ -153,17 +208,38 @@ export class CardZoomOverlay {
     const cardY = screenHeight / 2;
     this.card.setPosition(cardX, cardY);
 
-    // Card frame
+    const nodes = this.buildCardVisual(definition, width, height, cardX, cardY, this.masks, true);
+    this.card.add(nodes);
+  }
+
+  private buildCardVisual(
+    definition: CardDefinition,
+    width: number,
+    height: number,
+    cardX: number,
+    cardY: number,
+    maskSink: Phaser.GameObjects.Graphics[],
+    interactive: boolean,
+  ): Phaser.GameObjects.GameObject[] {
+    const W = width;
+    const cardTop = -height / 2;
+    const cardLeft = -width / 2;
+    const display = this.displayCard(definition);
+    const edgeColor = RARITY_EDGE[display.rarity] ?? RARITY_EDGE.S;
+    const isGenju = display.type === "genju";
+
     const frame = this.scene.add.graphics();
     frame.fillStyle(FRAME_BG, 1);
     frame.fillRoundedRect(cardLeft, cardTop, width, height, 14);
     frame.lineStyle(3, edgeColor, 1);
     frame.strokeRoundedRect(cardLeft, cardTop, width, height, 14);
-    frame.setInteractive(
-      new Phaser.Geom.Rectangle(cardLeft, cardTop, width, height),
-      Phaser.Geom.Rectangle.Contains,
-    );
-    frame.on("pointerup", this.handleClosePointerUp, this);
+    if (interactive) {
+      frame.setInteractive(
+        new Phaser.Geom.Rectangle(cardLeft, cardTop, width, height),
+        Phaser.Geom.Rectangle.Contains,
+      );
+      frame.on("pointerup", this.handleClosePointerUp, this);
+    }
 
     let y = cardTop + W * 0.04;
 
@@ -210,7 +286,7 @@ export class CardZoomOverlay {
     artFrame.fillRect(artX, artY, artW, artH);
     artFrame.lineStyle(2, INNER_BORDER, 1);
     artFrame.strokeRect(artX, artY, artW, artH);
-    const artObjects = this.createArt(definition, artX, artY, artW, artH, cardX, cardY);
+    const artObjects = this.createArt(definition, artX, artY, artW, artH, cardX, cardY, maskSink);
 
     y += artH + W * 0.03;
 
@@ -243,12 +319,12 @@ export class CardZoomOverlay {
 
     y += rulesH + W * 0.03;
 
-    // ATK/HP box (genju only) — separated below the rules box
+    // ATK/HP box (genju only)
     const statObjects = isGenju
       ? this.createStats(display, cardLeft + width - W * 0.3, y, W * 0.26, W * 0.13, W)
       : [];
 
-    this.card.add([
+    return [
       frame,
       title,
       costGem,
@@ -260,7 +336,7 @@ export class CardZoomOverlay {
       rules,
       ...textObjects,
       ...statObjects,
-    ]);
+    ];
   }
 
   private createArt(
@@ -271,6 +347,7 @@ export class CardZoomOverlay {
     artH: number,
     cardX: number,
     cardY: number,
+    maskSink: Phaser.GameObjects.Graphics[],
   ): Phaser.GameObjects.GameObject[] {
     if (!this.scene.textures.exists(definition.cardId)) {
       const noArt = this.scene.add.text(artX + artW / 2, artY + artH / 2, "No Art", {
@@ -283,14 +360,13 @@ export class CardZoomOverlay {
     }
 
     const art = this.scene.add.image(artX + artW / 2, artY + artH / 2, definition.cardId);
-    // contain: show the entire art (no vertical/horizontal cropping).
     art.setScale(Math.min(artW / art.width, artH / art.height));
     const maskShape = this.scene.add.graphics();
     maskShape.fillStyle(0xffffff, 1);
     maskShape.fillRect(cardX + artX, cardY + artY, artW, artH);
     maskShape.setVisible(false);
     art.setMask(maskShape.createGeometryMask());
-    this.masks.push(maskShape);
+    maskSink.push(maskShape);
     return [art];
   }
 

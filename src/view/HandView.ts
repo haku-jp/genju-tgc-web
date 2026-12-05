@@ -1,15 +1,15 @@
 // Lays out a player's hand inside the dedicated handShelf zone computed by
-// computeBattleLayout(). Routes pointer events top-most-card-first so fanned
-// overlaps select the visible card.
+// computeBattleLayout(). Routes pointer & hover events top-most-card-first.
 
 import Phaser from "phaser";
 import { HAND_LAYOUT } from "../config/battleTuning";
-import { BattleState, Owner, handOf, manaOf } from "../core/state";
+import { BattleState, HandCard, Owner, handOf, manaOf } from "../core/state";
 import { CardView, CardViewCallbacks } from "./CardView";
 import { computeBattleLayout } from "./layout";
 
 export interface HandViewCallbacks extends CardViewCallbacks {
   canInteract?(): boolean;
+  onHoverChange?(handCard: HandCard | null, handIndex: number | null): void;
 }
 
 export interface HandRenderOptions {
@@ -23,6 +23,7 @@ export class HandView {
   private readonly callbacks: HandViewCallbacks;
   private cards: CardView[] = [];
   private activeCard: CardView | null = null;
+  private hoveredIndex: number | null = null;
 
   constructor(scene: Phaser.Scene, callbacks: HandViewCallbacks) {
     this.scene = scene;
@@ -32,10 +33,32 @@ export class HandView {
     this.scene.input.on("pointerdown", this.handlePointerDown, this);
     this.scene.input.on("pointermove", this.handlePointerMove, this);
     this.scene.input.on("pointerup", this.handlePointerUp, this);
+    this.scene.input.on("gameout", this.clearHover, this);
   }
 
   private canInteract(): boolean {
-    return this.callbacks.canInteract ? this.callbacks.canInteract() : true;
+    return this.container.visible && (this.callbacks.canInteract ? this.callbacks.canInteract() : true);
+  }
+
+  setVisible(visible: boolean): void {
+    this.container.setVisible(visible);
+    if (!visible) {
+      this.clearHover();
+    }
+  }
+
+  getHoveredIndex(): number | null {
+    return this.hoveredIndex;
+  }
+
+  clearHover(): void {
+    if (this.hoveredIndex === null) {
+      return;
+    }
+    const prev = this.cards[this.hoveredIndex];
+    prev?.setHovered(false);
+    this.hoveredIndex = null;
+    this.callbacks.onHoverChange?.(null, null);
   }
 
   private handlePointerDown(pointer: Phaser.Input.Pointer): void {
@@ -45,6 +68,7 @@ export class HandView {
     for (let i = this.cards.length - 1; i >= 0; i -= 1) {
       const card = this.cards[i];
       if (card.contains(pointer.x, pointer.y)) {
+        this.clearHover();
         this.activeCard = card;
         card.onPointerDown(pointer);
         return;
@@ -53,7 +77,38 @@ export class HandView {
   }
 
   private handlePointerMove(pointer: Phaser.Input.Pointer): void {
-    this.activeCard?.onPointerMove(pointer);
+    if (this.activeCard) {
+      this.activeCard.onPointerMove(pointer);
+      return;
+    }
+    if (!this.canInteract()) {
+      this.clearHover();
+      return;
+    }
+
+    let nextIndex: number | null = null;
+    for (let i = this.cards.length - 1; i >= 0; i -= 1) {
+      if (this.cards[i].contains(pointer.x, pointer.y)) {
+        nextIndex = i;
+        break;
+      }
+    }
+
+    if (nextIndex === this.hoveredIndex) {
+      return;
+    }
+
+    if (this.hoveredIndex !== null) {
+      this.cards[this.hoveredIndex]?.setHovered(false);
+    }
+    this.hoveredIndex = nextIndex;
+    if (nextIndex !== null) {
+      const card = this.cards[nextIndex];
+      card.setHovered(true);
+      this.callbacks.onHoverChange?.(card.handCard, nextIndex);
+    } else {
+      this.callbacks.onHoverChange?.(null, null);
+    }
   }
 
   private handlePointerUp(pointer: Phaser.Input.Pointer): void {
@@ -74,12 +129,14 @@ export class HandView {
     height: number;
     top: number;
     bottom: number;
+    hovered: boolean;
   }> {
     return this.cards.map((card) => card.getDebugBounds());
   }
 
   render(state: BattleState, owner: Owner = "player", options: HandRenderOptions = {}): void {
     this.activeCard = null;
+    this.hoveredIndex = null;
     this.cards.forEach((card) => card.destroy());
     this.cards = [];
 
@@ -123,9 +180,11 @@ export class HandView {
 
   destroy(): void {
     this.activeCard = null;
+    this.hoveredIndex = null;
     this.scene.input.off("pointerdown", this.handlePointerDown, this);
     this.scene.input.off("pointermove", this.handlePointerMove, this);
     this.scene.input.off("pointerup", this.handlePointerUp, this);
+    this.scene.input.off("gameout", this.clearHover, this);
     this.cards.forEach((card) => card.destroy());
     this.cards = [];
     this.container.destroy(true);
