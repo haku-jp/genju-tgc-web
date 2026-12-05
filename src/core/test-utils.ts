@@ -5,6 +5,7 @@ import {
   BattleState,
   BoardPosition,
   CardDefinition,
+  DEFAULT_RULE_CONFIG,
   Owner,
   Unit,
 } from "./state";
@@ -34,6 +35,7 @@ export function unit(
     currentLife: partial.currentLife ?? definition.life,
     hasMovedThisTurn: partial.hasMovedThisTurn ?? false,
     hasAttackedThisTurn: partial.hasAttackedThisTurn ?? false,
+    summonedThisTurn: partial.summonedThisTurn ?? false,
   };
 }
 
@@ -53,6 +55,8 @@ export function state(partial: Partial<BattleState> = {}): BattleState {
     enemyHand: [],
     enemyLibrary: [],
     units: [],
+    rules: DEFAULT_RULE_CONFIG,
+    mulliganDone: { player: true, enemy: true },
     ...partial,
   };
 }

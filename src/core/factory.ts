@@ -1,14 +1,13 @@
-// Deterministic initial battle state for the vertical slice (logic only).
-// The card pool here is a placeholder; a later data task will replace it with
-// loaded card data. Names mirror the original Genju cards (legacy-web/data).
+// Deterministic initial battle state (pure TS).
 
 import {
+  BattleRuleConfig,
   BattleState,
   BoardPosition,
   CardDefinition,
+  DEFAULT_RULE_CONFIG,
   HandCard,
   Owner,
-  STARTING_LIFE,
   STARTING_MAX_MANA,
   Unit,
   position,
@@ -60,10 +59,10 @@ function handCard(cardInstanceId: string, definition: CardDefinition): HandCard 
   return { cardInstanceId, definition };
 }
 
-function fisherYates<T>(arr: T[]): T[] {
+function fisherYates<T>(arr: T[], rng: () => number = Math.random): T[] {
   const shuffled = [...arr];
   for (let i = shuffled.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(rng() * (i + 1));
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
   return shuffled;
@@ -73,10 +72,13 @@ function buildDeckCards(owner: Owner, deck: CardDefinition[], shuffle: <T>(arr: 
   return shuffle(deck.map((definition, index) => handCard(`${owner}-deck-${index + 1}`, definition)));
 }
 
-function splitOpeningHand(cards: HandCard[]): { hand: HandCard[]; library: HandCard[] } {
+function splitOpeningHand(
+  cards: HandCard[],
+  openingCount: number,
+): { hand: HandCard[]; library: HandCard[] } {
   return {
-    hand: cards.slice(0, 5),
-    library: cards.slice(5),
+    hand: cards.slice(0, openingCount),
+    library: cards.slice(openingCount),
   };
 }
 
@@ -98,22 +100,35 @@ function makeUnit(
 }
 
 export interface InitialStateOptions {
-  /** Which side takes the first turn. Defaults to "player". */
+  /** Which side takes the first turn. Defaults to "player" unless randomizeStartingTurn is true. */
   startingTurn?: Owner;
+  randomizeStartingTurn?: boolean;
   playerDeck?: CardDefinition[];
   enemyDeck?: CardDefinition[];
   shuffle?: <T>(arr: T[]) => T[];
+  rng?: () => number;
+  rules?: Partial<BattleRuleConfig>;
+  /** Legacy test flag only; live battles start with an empty board. */
+  spawnPlaceholderEnemies?: boolean;
 }
 
 export function createInitialBattleState(options: InitialStateOptions = {}): BattleState {
-  const startingTurn: Owner = options.startingTurn ?? "player";
-  // The side taking the first turn starts at the turn-1 cap; the other side has
-  // not begun a turn yet, so it starts at 0 and ramps to 1 on its first endTurn.
+  const rng = options.rng ?? Math.random;
+  const startingTurn: Owner = options.startingTurn
+    ?? (options.randomizeStartingTurn ? (rng() < 0.5 ? "player" : "enemy") : "player");
   const playerStarts = startingTurn === "player";
 
-  const shuffle = options.shuffle ?? fisherYates;
+  const rules: BattleRuleConfig = {
+    ...DEFAULT_RULE_CONFIG,
+    ...options.rules,
+  };
+
+  const shuffle = options.shuffle ?? ((arr) => fisherYates(arr, rng));
+  const playerOpeningCount = !playerStarts && rules.secondPlayerExtraCard ? 6 : 5;
+  const enemyOpeningCount = playerStarts && rules.secondPlayerExtraCard ? 6 : 5;
+
   const playerCards = options.playerDeck
-    ? splitOpeningHand(buildDeckCards("player", options.playerDeck, shuffle))
+    ? splitOpeningHand(buildDeckCards("player", options.playerDeck, shuffle), playerOpeningCount)
     : {
         hand: [
           handCard("p-hand-1", CARD_POOL.koran),
@@ -125,19 +140,21 @@ export function createInitialBattleState(options: InitialStateOptions = {}): Bat
         library: [],
       };
   const enemyCards = options.enemyDeck
-    ? splitOpeningHand(buildDeckCards("enemy", options.enemyDeck, shuffle))
+    ? splitOpeningHand(buildDeckCards("enemy", options.enemyDeck, shuffle), enemyOpeningCount)
     : { hand: [], library: [] };
 
-  const units: Unit[] = options.enemyDeck ? [] : [
-    makeUnit("enemy-1", "enemy", CARD_POOL.korangarth, position(1, 2)),
-    makeUnit("enemy-2", "enemy", CARD_POOL.korantan, position(1, 3)),
-  ];
+  const units: Unit[] = options.spawnPlaceholderEnemies
+    ? [
+        makeUnit("enemy-1", "enemy", CARD_POOL.korangarth, position(1, 2)),
+        makeUnit("enemy-2", "enemy", CARD_POOL.korantan, position(1, 3)),
+      ]
+    : [];
 
   return {
     currentTurn: startingTurn,
     turnNumber: 1,
-    playerLife: STARTING_LIFE,
-    enemyLife: STARTING_LIFE,
+    playerLife: rules.startingLife,
+    enemyLife: rules.startingLife,
     playerMana: playerStarts ? STARTING_MAX_MANA : 0,
     playerMaxMana: playerStarts ? STARTING_MAX_MANA : 0,
     enemyMana: playerStarts ? 0 : STARTING_MAX_MANA,
@@ -147,5 +164,10 @@ export function createInitialBattleState(options: InitialStateOptions = {}): Bat
     enemyHand: enemyCards.hand,
     enemyLibrary: enemyCards.library,
     units,
+    rules,
+    mulliganDone: {
+      player: false,
+      enemy: false,
+    },
   };
 }

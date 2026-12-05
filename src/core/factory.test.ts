@@ -81,7 +81,7 @@ describe("createInitialBattleState", () => {
     expect(state.units.every((unit) => unit.owner !== "player")).toBe(true);
   });
 
-  it("builds enemy opening hand and library from a provided enemy deck", () => {
+  it("builds enemy opening hand (5 cards at match start) and library from enemyDeck", () => {
     const enemyDeck = deck(8);
     const state = createInitialBattleState({ enemyDeck, shuffle: identityShuffle });
 
@@ -124,10 +124,13 @@ describe("createInitialBattleState", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("spawns enemy units that are inside the board and full health", () => {
-    const state = createInitialBattleState();
-    expect(state.units.length).toBeGreaterThan(0);
-    state.units.forEach((unit) => {
+  it("starts with an empty board by default and only spawns placeholder enemies when opted in", () => {
+    const emptyBoard = createInitialBattleState();
+    expect(emptyBoard.units).toHaveLength(0);
+
+    const legacyState = createInitialBattleState({ spawnPlaceholderEnemies: true });
+    expect(legacyState.units.length).toBeGreaterThan(0);
+    legacyState.units.forEach((unit) => {
       expect(unit.owner).toBe("enemy");
       expect(isInsideBoard(unit.position)).toBe(true);
       expect(unit.currentLife).toBe(unit.definition.life);
@@ -137,7 +140,7 @@ describe("createInitialBattleState", () => {
   });
 
   it("does not stack two units on the same cell", () => {
-    const state = createInitialBattleState();
+    const state = createInitialBattleState({ spawnPlaceholderEnemies: true });
     const keys = state.units.map((u) => `${u.position.row}-${u.position.col}`);
     expect(new Set(keys).size).toBe(keys.length);
   });

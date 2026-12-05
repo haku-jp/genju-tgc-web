@@ -1,11 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
+  canAttackHeadquarters,
   getLegalAttackCells,
   tryAttack,
   tryAttackHeadquarters,
 } from "./rules.attack";
 import { card, state, unit } from "./test-utils";
-import { BoardPosition, position } from "./state";
+import { BoardPosition, DEFAULT_RULE_CONFIG, position } from "./state";
 
 function cells(actual: BoardPosition[]): string[] {
   return actual.map((p) => `${p.row},${p.col}`).sort();
@@ -36,8 +37,8 @@ function pair(attackerAtk: number, attackerLife: number, targetAtk: number, targ
   });
 }
 
-describe("tryAttack (mutual damage)", () => {
-  it("deals damage both ways when both survive", () => {
+describe("tryAttack (mutual damage & ranged counter rules)", () => {
+  it("deals damage both ways when both are within each other's attack profile", () => {
     const result = tryAttack(pair(3, 5, 2, 4), "a", "t");
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -46,6 +47,34 @@ describe("tryAttack (mutual damage)", () => {
     expect(a?.currentLife).toBe(3);
     expect(t?.currentLife).toBe(1);
     expect(a?.hasAttackedThisTurn).toBe(true);
+  });
+
+  it("deals NO counter-damage when a ranged attacker hits outside defender's attack range", () => {
+    const s = state({
+      units: [
+        unit({
+          unitId: "ranged",
+          owner: "player",
+          position: position(3, 2),
+          definition: attackCard({ pattern: "line", dirs: "orthogonal", range: 2, lineOfSight: true }, 3, 5),
+          currentLife: 5,
+        }),
+        unit({
+          unitId: "melee",
+          owner: "enemy",
+          position: position(3, 4),
+          definition: attackCard({ pattern: "adjacent", range: 1, lineOfSight: false }, 4, 4),
+          currentLife: 4,
+        }),
+      ],
+    });
+    const result = tryAttack(s, "ranged", "melee");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const ranged = result.state.units.find((u) => u.unitId === "ranged");
+    const melee = result.state.units.find((u) => u.unitId === "melee");
+    expect(ranged?.currentLife).toBe(5);
+    expect(melee?.currentLife).toBe(1);
   });
 
   it("removes both when both die", () => {
@@ -62,6 +91,13 @@ describe("tryAttack (mutual damage)", () => {
     if (!result.ok) return;
     expect(result.state.units.map((u) => u.unitId)).toEqual(["a"]);
     expect(result.state.units[0].currentLife).toBe(4);
+  });
+
+  it("rejects attacking with 0 ATK units", () => {
+    const s = pair(0, 2, 2, 4);
+    expect(getLegalAttackCells(s, "a")).toEqual([]);
+    expect(tryAttack(s, "a", "t").ok).toBe(false);
+    expect(tryAttackHeadquarters(s, "a").ok).toBe(false);
   });
 
   it("rejects attacking a friendly unit", () => {
@@ -135,43 +171,69 @@ describe("getLegalAttackCells", () => {
   });
 });
 
-describe("tryAttackHeadquarters (no counter, off-board, Hearthstone-style)", () => {
-  it("damages the enemy life without counter-damage, regardless of position", () => {
-    const s = state({
-      units: [
-        unit({
-          unitId: "a",
-          owner: "player",
-          position: position(3, 3),
-          definition: card({ attack: 3, life: 5 }),
-          currentLife: 5,
-        }),
-      ],
+describe("tryAttackHeadquarters (configurable HQ rules)", () => {
+  it("frontline-backrow allows HQ attack only from enemy back row", () => {
+    const mid = state({
+      rules: { ...DEFAULT_RULE_CONFIG, hqRule: "frontline-backrow" },
+      units: [unit({ unitId: "a", owner: "player", position: position(2, 2), definition: card({ attack: 3, life: 5 }) })],
     });
-    const result = tryAttackHeadquarters(s, "a");
+    expect(canAttackHeadquarters(mid, "a")).toBe(false);
+    expect(tryAttackHeadquarters(mid, "a").ok).toBe(false);
+
+    const backrow = state({
+      rules: { ...DEFAULT_RULE_CONFIG, hqRule: "frontline-backrow" },
+      units: [unit({ unitId: "a", owner: "player", position: position(0, 2), definition: card({ attack: 3, life: 5 }) })],
+    });
+    expect(canAttackHeadquarters(backrow, "a")).toBe(true);
+    const result = tryAttackHeadquarters(backrow, "a");
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.state.enemyLife).toBe(17);
-    expect(result.state.units[0].currentLife).toBe(5);
-    expect(result.state.units[0].hasAttackedThisTurn).toBe(true);
   });
 
-  it("rejects when the unit has already attacked this turn", () => {
+  it("frontline-enemyzone allows HQ attack from enemy summon rows", () => {
     const s = state({
-      units: [
-        unit({ unitId: "a", owner: "player", position: position(3, 3), hasAttackedThisTurn: true }),
-      ],
+      rules: { ...DEFAULT_RULE_CONFIG, hqRule: "frontline-enemyzone" },
+      units: [unit({ unitId: "a", owner: "player", position: position(1, 4), definition: card({ attack: 2 }) })],
     });
-    expect(tryAttackHeadquarters(s, "a").ok).toBe(false);
+    expect(canAttackHeadquarters(s, "a")).toBe(true);
   });
 
-  it("is unaffected by an enemy unit standing anywhere on the board", () => {
-    const s = state({
+  it("hq-cells checks reachability and open HQ cells", () => {
+    const blocked = state({
+      rules: { ...DEFAULT_RULE_CONFIG, hqRule: "hq-cells" },
       units: [
-        unit({ unitId: "a", owner: "player", position: position(3, 3) }),
-        unit({ unitId: "d", owner: "enemy", position: position(0, 2) }),
+        unit({ unitId: "a", owner: "player", position: position(1, 2), definition: card({ attack: 2 }) }),
+        unit({ unitId: "d1", owner: "enemy", position: position(0, 2) }),
+        unit({ unitId: "d2", owner: "enemy", position: position(0, 3) }),
       ],
     });
-    expect(tryAttackHeadquarters(s, "a").ok).toBe(true);
+    expect(canAttackHeadquarters(blocked, "a")).toBe(false);
+
+    const open = state({
+      rules: { ...DEFAULT_RULE_CONFIG, hqRule: "hq-cells" },
+      units: [
+        unit({ unitId: "a", owner: "player", position: position(1, 2), definition: card({ attack: 2 }) }),
+        unit({ unitId: "d1", owner: "enemy", position: position(0, 2) }),
+      ],
+    });
+    expect(canAttackHeadquarters(open, "a")).toBe(true);
+  });
+
+  it("hs-guard blocks HQ attack while an enemy guards home summon rows", () => {
+    const guarded = state({
+      rules: { ...DEFAULT_RULE_CONFIG, hqRule: "hs-guard" },
+      units: [
+        unit({ unitId: "a", owner: "player", position: position(4, 0), definition: card({ attack: 2 }) }),
+        unit({ unitId: "g", owner: "enemy", position: position(1, 5) }),
+      ],
+    });
+    expect(canAttackHeadquarters(guarded, "a")).toBe(false);
+
+    const unguarded = state({
+      rules: { ...DEFAULT_RULE_CONFIG, hqRule: "hs-guard" },
+      units: [unit({ unitId: "a", owner: "player", position: position(4, 0), definition: card({ attack: 2 }) })],
+    });
+    expect(canAttackHeadquarters(unguarded, "a")).toBe(true);
   });
 });

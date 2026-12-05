@@ -4,12 +4,17 @@
 
 import Phaser from "phaser";
 import { HAND_LAYOUT } from "../config/battleTuning";
-import { BattleState, Owner, handOf } from "../core/state";
+import { BattleState, Owner, handOf, manaOf } from "../core/state";
 import { CardView, CardViewCallbacks } from "./CardView";
 import { computeBattleLayout } from "./layout";
 
 export interface HandViewCallbacks extends CardViewCallbacks {
   canInteract?(): boolean;
+}
+
+export interface HandRenderOptions {
+  readonly isMulligan?: boolean;
+  readonly mulliganSelectedIndices?: ReadonlySet<number>;
 }
 
 export class HandView {
@@ -73,7 +78,7 @@ export class HandView {
     return this.cards.map((card) => card.getDebugBounds());
   }
 
-  render(state: BattleState, owner: Owner = "player"): void {
+  render(state: BattleState, owner: Owner = "player", options: HandRenderOptions = {}): void {
     this.activeCard = null;
     this.cards.forEach((card) => card.destroy());
     this.cards = [];
@@ -85,6 +90,8 @@ export class HandView {
 
     const layout = computeBattleLayout(this.scene.scale.width, this.scene.scale.height);
     const { width: cardWidth, height: cardHeight, pivotX, pivotY, radius } = layout.card;
+    const isOwnerTurn = state.currentTurn === owner;
+    const availableMana = manaOf(state, owner);
 
     const count = hand.length;
     const maxAngle = count > 1 ? HAND_LAYOUT.maxFanAngleDeg : 0;
@@ -95,12 +102,18 @@ export class HandView {
       const angleRad = Phaser.Math.DegToRad(angleDeg);
       const x = pivotX + radius * Math.sin(angleRad);
       const y = pivotY - radius * Math.cos(angleRad);
+      const playable = isOwnerTurn && handCard.definition.manaCost <= availableMana;
       const card = new CardView(
         this.scene,
         handCard,
         index,
         { x, y, angleDeg, width: cardWidth, height: cardHeight },
         this.callbacks,
+        {
+          playable,
+          isMulligan: options.isMulligan,
+          mulliganSelected: options.mulliganSelectedIndices?.has(index) ?? false,
+        },
       );
       card.container.setDepth(index);
       this.container.add(card.container);

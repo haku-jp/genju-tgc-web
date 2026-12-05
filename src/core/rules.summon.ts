@@ -88,7 +88,8 @@ export function trySummon(
     currentLife: card.definition.life,
     hasMovedThisTurn: false,
     // Summon sickness: can move the turn it arrives, but not attack.
-    hasAttackedThisTurn: true,
+    hasAttackedThisTurn: false,
+    summonedThisTurn: true,
   };
   next.units.push(unit);
 

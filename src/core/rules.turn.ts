@@ -31,7 +31,7 @@ export function endTurn(state: BattleState): CommandResult {
 
   next.units = state.units.map((u) =>
     u.owner === incoming
-      ? { ...u, hasMovedThisTurn: false, hasAttackedThisTurn: false }
+      ? { ...u, hasMovedThisTurn: false, hasAttackedThisTurn: false, summonedThisTurn: false }
       : u,
   );
 

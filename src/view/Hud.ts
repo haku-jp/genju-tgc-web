@@ -1,4 +1,4 @@
-// Mana/life/turn HUD + action buttons positioned via computeBattleLayout().
+// Mana/life/turn HUD + action buttons + mulligan bar positioned via computeBattleLayout().
 // Pure display + callbacks; BattleScene owns state and decides actions.
 
 import Phaser from "phaser";
@@ -9,7 +9,15 @@ import { COLOR, FONT_FAMILY, TEXT_COLOR } from "./theme";
 export interface HudCallbacks {
   onEndTurn(): void;
   onAttackEnemyHq(): void;
+  onConfirmMulligan?(): void;
   canInteract?(): boolean;
+}
+
+export interface HudRenderOptions {
+  readonly hasRemainingActions?: boolean;
+  readonly canAttackEnemyHq?: boolean;
+  readonly isMulligan?: boolean;
+  readonly mulliganSelectedCount?: number;
 }
 
 interface StatusPanel {
@@ -42,6 +50,11 @@ export class Hud {
   private readonly endTurnLabel: Phaser.GameObjects.Text;
   private readonly attackHqButton: Phaser.GameObjects.Rectangle;
   private readonly attackHqLabel: Phaser.GameObjects.Text;
+  private readonly mulliganBar: Phaser.GameObjects.Container;
+  private readonly mulliganText: Phaser.GameObjects.Text;
+  private readonly mulliganButton: Phaser.GameObjects.Rectangle;
+  private readonly mulliganButtonLabel: Phaser.GameObjects.Text;
+  private enemyPanelAttackable = false;
 
   constructor(scene: Phaser.Scene, callbacks: HudCallbacks) {
     this.scene = scene;
@@ -64,13 +77,23 @@ export class Hud {
     this.enemyPanel = this.createStatusPanel("敵将", "enemy-commander");
     this.playerPanel = this.createStatusPanel("自将", "player-commander");
 
+    this.enemyPanel.panelRect.on("pointerup", () => {
+      if (!this.enemyPanelAttackable) {
+        return;
+      }
+      if (this.callbacks.canInteract && !this.callbacks.canInteract()) {
+        return;
+      }
+      this.callbacks.onAttackEnemyHq();
+    });
+
     this.endTurnButton = scene.add
-      .rectangle(0, 0, 130, 44, COLOR.accent)
+      .rectangle(0, 0, 140, 44, COLOR.accent)
       .setStrokeStyle(2, COLOR.ink);
     this.endTurnLabel = scene.add
       .text(0, 0, "End Turn", {
         fontFamily: FONT_FAMILY,
-        fontSize: "16px",
+        fontSize: "14px",
         color: TEXT_COLOR.ink,
         fontStyle: "bold",
       })
@@ -84,7 +107,7 @@ export class Hud {
     });
 
     this.attackHqButton = scene.add
-      .rectangle(0, 0, 130, 38, COLOR.danger)
+      .rectangle(0, 0, 140, 38, COLOR.danger)
       .setStrokeStyle(2, COLOR.ink);
     this.attackHqLabel = scene.add
       .text(0, 0, "本陣を攻撃", {
@@ -101,9 +124,39 @@ export class Hud {
       this.callbacks.onAttackEnemyHq();
     });
 
+    this.mulliganBar = scene.add.container(0, 0).setVisible(false);
+    this.mulliganText = scene.add
+      .text(-54, 0, "交換する手札を選択", {
+        fontFamily: FONT_FAMILY,
+        fontSize: "12px",
+        color: TEXT_COLOR.hq,
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5);
+    this.mulliganButton = scene.add
+      .rectangle(66, 0, 94, 28, COLOR.hq)
+      .setStrokeStyle(1.5, COLOR.ink)
+      .setInteractive({ useHandCursor: true })
+      .on("pointerup", () => {
+        if (this.callbacks.canInteract && !this.callbacks.canInteract()) {
+          return;
+        }
+        this.callbacks.onConfirmMulligan?.();
+      });
+    this.mulliganButtonLabel = scene.add
+      .text(66, 0, "手札確定", {
+        fontFamily: FONT_FAMILY,
+        fontSize: "12px",
+        color: "#0b0e14",
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5);
+    this.mulliganBar.add([this.mulliganText, this.mulliganButton, this.mulliganButtonLabel]);
+
     this.container.add([
       this.topBarBg,
       this.turnLabel,
+      this.mulliganBar,
       this.enemyPanel.container,
       this.playerPanel.container,
       this.endTurnButton,
@@ -134,7 +187,6 @@ export class Hud {
       fontSize: "12px",
       color: TEXT_COLOR.muted,
     });
-    // Keep GeometryMask at world origin; layout() positions its circle in world coords.
     const portraitMask = this.scene.add.graphics().setVisible(false);
     const portraitPlaceholder = this.scene.add.circle(portraitLocalX, portraitLocalY, portraitRadius, COLOR.bgDeep);
     const portraitFrame = this.scene.add
@@ -190,6 +242,9 @@ export class Hud {
 
     panel.container.setPosition(x, y);
     panel.panelRect.setSize(panelW, panelH);
+    if (panel.panelRect.input?.hitArea instanceof Phaser.Geom.Rectangle) {
+      panel.panelRect.input.hitArea.setSize(panelW, panelH);
+    }
     panel.portraitPlaceholder.setPosition(portraitLocalX, portraitLocalY).setRadius(portraitRadius);
     panel.portraitFrame.setPosition(portraitLocalX, portraitLocalY).setRadius(portraitRadius);
 
@@ -222,6 +277,9 @@ export class Hud {
 
     this.topBarBg.setPosition(zone.topBar.x, zone.topBar.y).setSize(zone.topBar.width, zone.topBar.height);
     this.turnLabel.setPosition(14, zone.topBar.height / 2);
+
+    const mulliganX = zone.isLandscape ? Math.min(width - 220, width * 0.56) : width * 0.52;
+    this.mulliganBar.setPosition(mulliganX, zone.topBar.height / 2);
 
     if (zone.isLandscape) {
       const panelW = zone.leftCol.width;
@@ -274,25 +332,35 @@ export class Hud {
   getButtonPositions(): {
     endTurn: { x: number; y: number };
     attackHq: { x: number; y: number };
+    confirmMulligan: { x: number; y: number };
   } {
     return {
       endTurn: { x: this.endTurnButton.x, y: this.endTurnButton.y },
       attackHq: { x: this.attackHqButton.x, y: this.attackHqButton.y },
+      confirmMulligan: {
+        x: this.mulliganBar.x + this.mulliganButton.x,
+        y: this.mulliganBar.y + this.mulliganButton.y,
+      },
     };
   }
 
-  /** Highlights the attack-HQ button when the current selection can use it. */
+  /** Highlights both the HQ button and enemy commander panel when HQ attack is legal. */
   setAttackEnemyHqAvailable(available: boolean): void {
+    this.enemyPanelAttackable = available;
     this.attackHqButton.setFillStyle(available ? COLOR.danger : COLOR.muted);
+    this.attackHqButton.setStrokeStyle(available ? 2 : 1, available ? COLOR.hq : COLOR.tileBorder);
     if (available) {
       this.attackHqButton.setInteractive({ useHandCursor: true });
+      this.enemyPanel.panelRect.setInteractive({ useHandCursor: true });
+      this.enemyPanel.panelRect.setStrokeStyle(3, COLOR.hq);
     } else {
       this.attackHqButton.disableInteractive();
+      this.enemyPanel.panelRect.disableInteractive();
     }
   }
 
-  render(state: BattleState): void {
-    const turnText = state.currentTurn === "player" ? "あなたの番" : "敵の番";
+  render(state: BattleState, options: HudRenderOptions = {}): void {
+    const turnText = state.currentTurn === "player" ? "あなたの番" : "敵の番 (タップで早送り)";
     this.turnLabel.setText(`ターン ${state.turnNumber} ・ ${turnText}`);
     this.playerPanel.hpText.setText(`${state.playerLife}`);
     this.playerPanel.manaText.setText(`${state.playerMana}/${state.playerMaxMana}`);
@@ -300,16 +368,40 @@ export class Hud {
     this.enemyPanel.manaText.setText(`${state.enemyMana}/${state.enemyMaxMana}`);
 
     const isPlayerTurn = state.currentTurn === "player";
+    const isMulligan = Boolean(options.isMulligan);
+    this.mulliganBar.setVisible(isMulligan);
+    if (isMulligan) {
+      const count = options.mulliganSelectedCount ?? 0;
+      this.mulliganText.setText(`入替選択 (${count}枚)`);
+    }
+
     this.playerPanel.panelRect.setStrokeStyle(isPlayerTurn ? 2 : 1, isPlayerTurn ? COLOR.accent : COLOR.tileBorder);
-    this.enemyPanel.panelRect.setStrokeStyle(isPlayerTurn ? 1 : 2, isPlayerTurn ? COLOR.tileBorder : COLOR.danger);
+    if (!options.canAttackEnemyHq) {
+      this.enemyPanel.panelRect.setStrokeStyle(isPlayerTurn ? 1 : 2, isPlayerTurn ? COLOR.tileBorder : COLOR.danger);
+    }
     this.renderPortrait(this.playerPanel, isPlayerTurn ? COLOR.accent : COLOR.tileBorder);
     this.renderPortrait(this.enemyPanel, isPlayerTurn ? COLOR.tileBorder : COLOR.danger);
 
-    this.endTurnButton.setFillStyle(isPlayerTurn ? COLOR.accent : COLOR.muted);
-    if (isPlayerTurn) {
-      this.endTurnButton.setInteractive({ useHandCursor: true });
+    this.setAttackEnemyHqAvailable(Boolean(options.canAttackEnemyHq) && !isMulligan);
+
+    if (isMulligan) {
+      this.endTurnButton.setFillStyle(COLOR.muted).setStrokeStyle(1, COLOR.tileBorder).disableInteractive();
+      this.endTurnLabel.setText("入替中");
+    } else if (!isPlayerTurn) {
+      this.endTurnButton.setFillStyle(COLOR.muted).setStrokeStyle(1, COLOR.tileBorder).disableInteractive();
+      this.endTurnLabel.setText("敵の番...");
+    } else if (options.hasRemainingActions) {
+      this.endTurnButton
+        .setFillStyle(0x283a52)
+        .setStrokeStyle(2, COLOR.hq)
+        .setInteractive({ useHandCursor: true });
+      this.endTurnLabel.setText("End Turn (行動残)");
     } else {
-      this.endTurnButton.disableInteractive();
+      this.endTurnButton
+        .setFillStyle(COLOR.accent)
+        .setStrokeStyle(3, COLOR.selected)
+        .setInteractive({ useHandCursor: true });
+      this.endTurnLabel.setText("End Turn");
     }
   }
 

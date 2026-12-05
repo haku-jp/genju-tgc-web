@@ -33,14 +33,14 @@ describe("position helpers", () => {
 
 describe("state queries", () => {
   it("unitAt returns the unit on a cell, or undefined when empty", () => {
-    const state = createInitialBattleState();
+    const state = createInitialBattleState({ spawnPlaceholderEnemies: true });
     const enemy = state.units[0];
     expect(unitAt(state, enemy.position)).toBe(enemy);
     expect(unitAt(state, position(3, 3))).toBeUndefined();
   });
 
   it("unitsOf filters by owner", () => {
-    const state = createInitialBattleState();
+    const state = createInitialBattleState({ spawnPlaceholderEnemies: true });
     expect(unitsOf(state, "enemy").length).toBe(state.units.length);
     expect(unitsOf(state, "player").length).toBe(0);
   });

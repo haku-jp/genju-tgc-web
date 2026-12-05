@@ -10,6 +10,12 @@ export interface CardViewCallbacks {
   onDragEnd(card: CardView, handIndex: number, screenX: number, screenY: number): void;
 }
 
+export interface CardViewDisplayOptions {
+  readonly playable?: boolean;
+  readonly isMulligan?: boolean;
+  readonly mulliganSelected?: boolean;
+}
+
 export class CardView {
   readonly container: Phaser.GameObjects.Container;
   private readonly scene: Phaser.Scene;
@@ -21,6 +27,7 @@ export class CardView {
   private readonly originAngle: number;
   private readonly width: number;
   private readonly height: number;
+  private readonly allowDrag: boolean;
   private pointerDownX = 0;
   private pointerDownY = 0;
   private isPointerDown = false;
@@ -33,23 +40,26 @@ export class CardView {
     handIndex: number,
     layout: { x: number; y: number; angleDeg: number; width: number; height: number },
     callbacks: CardViewCallbacks,
+    options: CardViewDisplayOptions = {},
   ) {
     this.scene = scene;
     this.handCard = handCard;
     this.handIndex = handIndex;
     this.callbacks = callbacks;
+    const liftY = options.mulliganSelected ? -10 : options.playable && !options.isMulligan ? -6 : 0;
     this.originX = layout.x;
-    this.originY = layout.y;
+    this.originY = layout.y + liftY;
     this.originAngle = layout.angleDeg;
     this.width = layout.width;
     this.height = layout.height;
+    this.allowDrag = !options.isMulligan;
 
-    this.container = scene.add.container(layout.x, layout.y);
+    this.container = scene.add.container(this.originX, this.originY);
     this.container.setAngle(layout.angleDeg);
-    this.buildVisual(layout.width, layout.height);
+    this.buildVisual(layout.width, layout.height, options);
   }
 
-  private buildVisual(width: number, height: number): void {
+  private buildVisual(width: number, height: number, options: CardViewDisplayOptions): void {
     const definition = this.handCard.definition;
     const hasArt = this.scene.textures.exists(definition.cardId);
     const base = this.scene.add.rectangle(0, 0, width, height, COLOR.panel);
@@ -80,7 +90,22 @@ export class CardView {
       0x05070a,
       hasArt ? 0.72 : 0,
     );
-    const frame = this.scene.add.rectangle(0, 0, width, height).setStrokeStyle(2, COLOR.accent);
+
+    let frameColor: number = COLOR.accent;
+    let frameWidth = 2;
+    if (options.isMulligan) {
+      frameColor = options.mulliganSelected ? COLOR.hq : COLOR.tileBorder;
+      frameWidth = options.mulliganSelected ? 3 : 2;
+    } else if (options.playable === false) {
+      frameColor = COLOR.tileBorder;
+      frameWidth = 1.5;
+      this.container.setAlpha(0.62);
+    } else if (options.playable === true) {
+      frameColor = COLOR.accent;
+      frameWidth = 2.5;
+    }
+
+    const frame = this.scene.add.rectangle(0, 0, width, height).setStrokeStyle(frameWidth, frameColor);
 
     const cost = this.scene.add
       .text(-width / 2 + width * 0.14, -height / 2 + height * 0.1, `${definition.manaCost}`, {
@@ -110,7 +135,32 @@ export class CardView {
       })
       .setOrigin(0.5);
 
-    this.container.add([...visualObjects, topBand, bottomBand, frame, cost, name, stats]);
+    const items: Phaser.GameObjects.GameObject[] = [
+      ...visualObjects,
+      topBand,
+      bottomBand,
+      frame,
+      cost,
+      name,
+      stats,
+    ];
+
+    if (options.isMulligan && options.mulliganSelected) {
+      const badgeBg = this.scene.add
+        .rectangle(width * 0.22, -height * 0.38, width * 0.44, 18, COLOR.hq)
+        .setStrokeStyle(1, COLOR.bgDeep);
+      const badgeLabel = this.scene.add
+        .text(width * 0.22, -height * 0.38, "入替", {
+          fontFamily: FONT_FAMILY,
+          fontSize: "11px",
+          color: "#0b0e14",
+          fontStyle: "bold",
+        })
+        .setOrigin(0.5);
+      items.push(badgeBg, badgeLabel);
+    }
+
+    this.container.add(items);
   }
 
   onPointerDown(pointer: Phaser.Input.Pointer): void {
@@ -124,7 +174,7 @@ export class CardView {
   }
 
   onPointerMove(pointer: Phaser.Input.Pointer): void {
-    if (this.isDisposed || !this.isPointerDown) {
+    if (this.isDisposed || !this.isPointerDown || !this.allowDrag) {
       return;
     }
     const distance = Phaser.Math.Distance.Between(this.pointerDownX, this.pointerDownY, pointer.x, pointer.y);

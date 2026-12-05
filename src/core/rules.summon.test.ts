@@ -41,7 +41,8 @@ describe("trySummon", () => {
     expect(u.position).toEqual(position(5, 2));
     expect(u.currentLife).toBe(2);
     expect(u.hasMovedThisTurn).toBe(false);
-    expect(u.hasAttackedThisTurn).toBe(true); // summon sickness
+    expect(u.hasAttackedThisTurn).toBe(false);
+    expect(u.summonedThisTurn).toBe(true); // summon sickness: move allowed, attack blocked
     expect(result.state.playerHand).toHaveLength(0);
     expect(result.state.playerMana).toBe(4);
   });

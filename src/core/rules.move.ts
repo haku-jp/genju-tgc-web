@@ -77,7 +77,7 @@ function addUnique(cells: BoardPosition[], target: BoardPosition): void {
 
 export function getLegalMoveCells(state: BattleState, unitId: string): BoardPosition[] {
   const unit = state.units.find((u) => u.unitId === unitId);
-  if (!unit || unit.owner !== state.currentTurn || unit.hasMovedThisTurn) {
+  if (!unit || unit.owner !== state.currentTurn || unit.hasMovedThisTurn || unit.hasAttackedThisTurn) {
     return [];
   }
 
@@ -137,6 +137,9 @@ export function tryMove(
   }
   if (unit.hasMovedThisTurn) {
     return fail(state, "Unit has already moved this turn.");
+  }
+  if (unit.hasAttackedThisTurn) {
+    return fail(state, "Unit cannot move after attacking.");
   }
   if (!isInsideBoard(target)) {
     return fail(state, "Target cell is outside the board.");

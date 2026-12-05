@@ -363,6 +363,9 @@ export class CardZoomOverlay {
   private displayCard(definition: CardDefinition): DisplayCard {
     const catalog = CARD_BY_ID[definition.cardId] as CardDef | undefined;
     if (catalog) {
+      const abilityNote = catalog.rulesText
+        ? `\n[※能力効果はS5/V2で順次実装]`
+        : "";
       return {
         name: catalog.name,
         cost: catalog.cost,
@@ -371,7 +374,7 @@ export class CardZoomOverlay {
         attack: catalog.attack,
         health: catalog.health,
         piece: catalog.piece,
-        rulesText: catalog.rulesText,
+        rulesText: `${catalog.rulesText}${abilityNote}`,
         flavorText: catalog.flavorText,
       };
     }

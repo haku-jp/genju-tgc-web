@@ -182,7 +182,9 @@ try {
 
     let zoomVerified = false;
     let summonVerified = false;
+    let moveVerified = false;
     let endTurnVerified = false;
+    let aiActedVerified = false;
 
     if (pcInit?.playableCard) {
       // Tap card to verify zoom open + close without bleedthrough
@@ -215,10 +217,42 @@ try {
           afterSummon &&
           (afterSummon.unitCount > beforeSummon.unitCount || afterSummon.playerMana < beforeSummon.playerMana),
         );
+
+        // Select summoned unit at (4, 2) and move it forward to (3, 2) or (3, 1)
+        if (summonVerified) {
+          const moveCoords = await page.evaluate(() => {
+            const g = window.__GENJU__;
+            const unit = g.state.units.find((u) => u.owner === "player");
+            if (!unit) return null;
+            const from = g.cellCenter(unit.position.row, unit.position.col);
+            const to = g.cellCenter(unit.position.row - 1, unit.position.col);
+            return { unitId: unit.unitId, fromPos: unit.position, from, to };
+          });
+          if (moveCoords) {
+            await page.mouse.click(moveCoords.from.x, moveCoords.from.y);
+            await page.waitForTimeout(150);
+            await page.mouse.click(moveCoords.to.x, moveCoords.to.y);
+            await page.waitForFunction(
+              ({ unitId, prevRow }) => {
+                const g = window.__GENJU__;
+                if (!g || g.isBusy) return false;
+                const u = g.state.units.find((x) => x.unitId === unitId);
+                return Boolean(u && u.position.row !== prevRow);
+              },
+              { unitId: moveCoords.unitId, prevRow: moveCoords.fromPos.row },
+              { timeout: 4000 },
+            ).catch(() => {});
+            const afterMove = await page.evaluate((unitId) => {
+              const u = window.__GENJU__?.state.units.find((x) => x.unitId === unitId);
+              return u ? u.hasMovedThisTurn : false;
+            }, moveCoords.unitId);
+            moveVerified = Boolean(afterMove);
+          }
+        }
       }
     }
 
-    // End turn and wait deterministically for enemy turn animation + turn return
+    // End turn and wait deterministically for animated Heuristic AI turn + turn return
     const beforeEndTurn = await getBattleSnapshot(page);
     if (beforeEndTurn?.buttons?.endTurn) {
       await page.mouse.click(beforeEndTurn.buttons.endTurn.x, beforeEndTurn.buttons.endTurn.y);
@@ -231,10 +265,19 @@ try {
               window.__GENJU__.state.turnNumber > prevTurn,
           ),
         beforeEndTurn.turnNumber,
-        { timeout: 8000 },
+        { timeout: 10000 },
       ).catch(() => {});
-      const afterEndTurn = await getBattleSnapshot(page);
+      const afterEndTurn = await page.evaluate(() => {
+        const g = window.__GENJU__;
+        return g
+          ? {
+              turnNumber: g.state.turnNumber,
+              enemyUnits: g.state.units.filter((u) => u.owner === "enemy").length,
+            }
+          : null;
+      });
       endTurnVerified = Boolean(afterEndTurn && afterEndTurn.turnNumber > beforeEndTurn.turnNumber);
+      aiActedVerified = Boolean(afterEndTurn && afterEndTurn.enemyUnits > 0);
     }
 
     await page.screenshot({ path: path.join(outDir, "pc-1280x800-battle-after-actions.png") });
@@ -285,7 +328,9 @@ try {
       interactions: {
         zoomVerified,
         summonVerified,
+        moveVerified,
         endTurnVerified,
+        aiActedVerified,
       },
     };
 
@@ -301,7 +346,7 @@ try {
       if ((mobileLand?.handBoardOverlapPx ?? 1) > 0) {
         throw new Error(`Mobile 844x390 hand overlaps board by ${mobileLand?.handBoardOverlapPx}px`);
       }
-      if (!zoomVerified || !summonVerified || !endTurnVerified) {
+      if (!zoomVerified || !summonVerified || !moveVerified || !endTurnVerified || !aiActedVerified) {
         throw new Error(`Strict interaction check failed: ${JSON.stringify(report.interactions)}`);
       }
     }

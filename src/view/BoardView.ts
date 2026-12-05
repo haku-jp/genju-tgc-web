@@ -1,4 +1,4 @@
-// Renders the 6x6 board, units, and legal-cell highlights from BattleState.
+// Renders the 6x6 board, units, ready/acted states, and clickable HQ banner.
 // Positions and timings come from computeBattleLayout() and battleTuning.ts.
 
 import Phaser from "phaser";
@@ -26,6 +26,12 @@ export interface BoardViewCallbacks {
   canInteract?(): boolean;
   onCellTap(pos: BoardPosition): void;
   onUnitTap(unitId: string, owner: Owner, pos: BoardPosition): void;
+  onAttackEnemyHq?(): void;
+}
+
+export interface BoardRenderOptions {
+  readonly readyUnitIds?: ReadonlySet<string>;
+  readonly canAttackEnemyHq?: boolean;
 }
 
 export class BoardView {
@@ -35,6 +41,9 @@ export class BoardView {
   private readonly callbacks?: BoardViewCallbacks;
   private highlightTween?: Phaser.Tweens.Tween;
   private layout: BoardLayout = { originX: 0, originY: 0, tileSize: 0 };
+  private enemyHqTargetBg?: Phaser.GameObjects.Rectangle;
+  private enemyHqLine?: Phaser.GameObjects.Rectangle;
+  private enemyHqLabel?: Phaser.GameObjects.Text;
 
   constructor(scene: Phaser.Scene, callbacks?: BoardViewCallbacks) {
     this.scene = scene;
@@ -115,6 +124,27 @@ export class BoardView {
     this.highlightTween?.stop();
     this.highlightContainer.removeAll(true);
     this.highlightContainer.setAlpha(1);
+  }
+
+  setEnemyHqTargetable(targetable: boolean): void {
+    if (!this.enemyHqTargetBg || !this.enemyHqLine || !this.enemyHqLabel) {
+      return;
+    }
+    if (targetable) {
+      this.enemyHqTargetBg
+        .setFillStyle(COLOR.danger, 0.35)
+        .setStrokeStyle(2, COLOR.hq)
+        .setInteractive({ useHandCursor: true });
+      this.enemyHqLine.setFillStyle(COLOR.danger).setAlpha(1);
+      this.enemyHqLabel.setText("敵本陣 [攻撃可]").setColor("#ffffff");
+    } else {
+      this.enemyHqTargetBg
+        .setFillStyle(COLOR.panel, 0)
+        .setStrokeStyle(0)
+        .disableInteractive();
+      this.enemyHqLine.setFillStyle(COLOR.hq).setAlpha(0.75);
+      this.enemyHqLabel.setText("敵本陣").setColor(TEXT_COLOR.hq);
+    }
   }
 
   playSpawnPopAsync(unitId: string): Promise<void> {
@@ -236,13 +266,14 @@ export class BoardView {
     });
   }
 
-  render(state: BattleState): void {
+  render(state: BattleState, options: BoardRenderOptions = {}): void {
     this.container.removeAll(true);
     this.layout = this.computeLayout();
 
     this.drawTiles(state);
     this.drawHeadquarters();
-    this.drawUnits(state);
+    this.setEnemyHqTargetable(Boolean(options.canAttackEnemyHq));
+    this.drawUnits(state, options.readyUnitIds);
   }
 
   private computeLayout(): BoardLayout {
@@ -316,14 +347,25 @@ export class BoardView {
     const cx = originX + boardW / 2;
     const topY = originY;
     const bottomY = originY + tileSize * BOARD_ROWS;
-    const enemyLine = this.scene.add
+
+    this.enemyHqTargetBg = this.scene.add
+      .rectangle(cx, topY - 12, Math.max(140, boardW * 0.54), 20, COLOR.panel, 0);
+    this.enemyHqTargetBg.on("pointerup", () => {
+      if (!this.canInteract()) {
+        return;
+      }
+      this.callbacks?.onAttackEnemyHq?.();
+    });
+
+    this.enemyHqLine = this.scene.add
       .rectangle(cx, topY - 4, boardW * 0.5, 3, COLOR.hq)
       .setAlpha(0.75);
-    const enemyLabel = this.scene.add
+    this.enemyHqLabel = this.scene.add
       .text(cx, topY - 14, "敵本陣", {
         fontFamily: FONT_FAMILY,
         fontSize: "12px",
         color: TEXT_COLOR.hq,
+        fontStyle: "bold",
       })
       .setOrigin(0.5);
     const playerLine = this.scene.add
@@ -337,16 +379,22 @@ export class BoardView {
       })
       .setOrigin(0.5);
 
-    this.container.add([enemyLine, enemyLabel, playerLine, playerLabel]);
+    this.container.add([
+      this.enemyHqTargetBg,
+      this.enemyHqLine,
+      this.enemyHqLabel,
+      playerLine,
+      playerLabel,
+    ]);
   }
 
-  private drawUnits(state: BattleState): void {
+  private drawUnits(state: BattleState, readyUnitIds?: ReadonlySet<string>): void {
     for (const unit of state.units) {
-      this.drawUnit(unit);
+      this.drawUnit(unit, state, readyUnitIds);
     }
   }
 
-  private drawUnit(unit: Unit): void {
+  private drawUnit(unit: Unit, state: BattleState, readyUnitIds?: ReadonlySet<string>): void {
     const { tileSize } = this.layout;
     const center = this.cellCenter(unit.position);
     const size = tileSize * LAYOUT.unitFraction;
@@ -354,9 +402,15 @@ export class BoardView {
 
     const unitContainer = this.scene.add.container(center.x, center.y).setName(unit.unitId);
 
+    const isFriendlyTurn = state.currentTurn === "player" && unit.owner === "player";
+    const isReady = isFriendlyTurn && (readyUnitIds ? readyUnitIds.has(unit.unitId) : true);
+    const strokeColor = isFriendlyTurn ? (isReady ? COLOR.accent : COLOR.muted) : COLOR.ink;
+    const strokeWidth = isReady ? 3 : 2;
+    unitContainer.setAlpha(isFriendlyTurn && !isReady ? 0.65 : 1);
+
     const token = this.scene.add
       .rectangle(0, 0, size, size, fill)
-      .setStrokeStyle(2, COLOR.ink);
+      .setStrokeStyle(strokeWidth, strokeColor);
 
     const name = this.scene.add
       .text(0, -size * 0.28, unit.definition.displayName, {

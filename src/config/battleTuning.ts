@@ -2,23 +2,11 @@
 // Timings mirror Docs/BATTLE_INTERACTION_SPEC.md; keep numbers here rather
 // than hard-coding magic numbers inside views or scenes.
 
-export type HqAttackRule =
-  | "frontline-backrow"
-  | "frontline-enemyzone"
-  | "hq-cells"
-  | "hs-guard";
+import { DEFAULT_RULE_CONFIG, type BattleRuleConfig, type HqAttackRule } from "../core/state";
 
-export interface BattleRuleConfig {
-  readonly hqRule: HqAttackRule;
-  readonly startingLife: number;
-  readonly secondPlayerExtraCard: boolean;
-}
+export type { BattleRuleConfig, HqAttackRule };
 
-export const DEFAULT_BATTLE_RULES: BattleRuleConfig = {
-  hqRule: "frontline-backrow",
-  startingLife: 20,
-  secondPlayerExtraCard: true,
-};
+export const DEFAULT_BATTLE_RULES: BattleRuleConfig = DEFAULT_RULE_CONFIG;
 
 export const ANIM_TIMING = {
   moveMsPerCell: 180,

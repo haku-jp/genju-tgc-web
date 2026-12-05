@@ -1,25 +1,33 @@
 // Framework-agnostic battle state model (no Phaser / DOM).
 // Ported from Unity Core (Assets/Scripts/Core/**), extended toward the
 // world-design mana rules (Docs/2026-06-15-genju-tgc-world-design.md).
-//
-// Divergence from Unity Core (intentional):
-// - Life is tracked only on BattleState.playerLife / enemyLife (single source
-//   of truth). There is no Headquarters board entity.
-// - Added turnNumber and per-player maxMana to support the mana ramp.
-// - Headquarters/hero attacks are off-board (Hearthstone style, decided
-//   2026-06-20): a unit may always attack the enemy player directly once per
-//   turn if it hasn't attacked yet — no board cell, no range, no blocker. This
-//   supersedes world-design §10/§14's HQ-cell-and-defender model; see the note
-//   in Docs/2026-06-15-genju-tgc-world-design.md.
 
 export const BOARD_ROWS = 6;
 export const BOARD_COLS = 6;
-export const STARTING_LIFE = 20;
+export const STARTING_LIFE = 15;
 export const STARTING_MAX_MANA = 1;
 export const MAX_MANA_CAP = 10;
 export const HAND_LIMIT = 7;
 
 export type Owner = "player" | "enemy";
+
+export type HqAttackRule =
+  | "frontline-backrow"
+  | "frontline-enemyzone"
+  | "hq-cells"
+  | "hs-guard";
+
+export interface BattleRuleConfig {
+  readonly hqRule: HqAttackRule;
+  readonly startingLife: number;
+  readonly secondPlayerExtraCard: boolean;
+}
+
+export const DEFAULT_RULE_CONFIG: BattleRuleConfig = {
+  hqRule: "frontline-backrow",
+  startingLife: STARTING_LIFE,
+  secondPlayerExtraCard: false,
+};
 
 export interface BoardPosition {
   readonly row: number;
@@ -70,6 +78,7 @@ export interface Unit {
   readonly currentLife: number;
   readonly hasMovedThisTurn: boolean;
   readonly hasAttackedThisTurn: boolean;
+  readonly summonedThisTurn?: boolean;
 }
 
 export interface BattleState {
@@ -86,6 +95,8 @@ export interface BattleState {
   enemyHand: HandCard[];
   enemyLibrary: HandCard[];
   units: Unit[];
+  readonly rules: BattleRuleConfig;
+  mulliganDone: { readonly player: boolean; readonly enemy: boolean };
 }
 
 // ---- Position helpers ----
@@ -136,6 +147,7 @@ export function cloneState(state: BattleState): BattleState {
     enemyHand: [...state.enemyHand],
     enemyLibrary: [...state.enemyLibrary],
     units: [...state.units],
+    mulliganDone: { ...state.mulliganDone },
   };
 }
 

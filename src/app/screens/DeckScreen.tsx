@@ -1,5 +1,6 @@
 import { useEffect, useMemo, type CSSProperties } from "react";
 import { CARD_BY_ID, CARDS, type CardDef, type Rarity } from "../../data/cards";
+import { isCardImplementedInBattle } from "../../game/catalogToCore";
 import { DECK_SIZE, deckCount, validateDeck } from "../save/deck";
 import { useSaveStore } from "../save/store";
 import type { Deck, DeckEntry } from "../save/types";
@@ -261,7 +262,12 @@ function DeckPane({
                   >
                     {card.name}
                   </div>
-                  <div style={{ color: "#8b97a6", fontSize: 11 }}>{card.rarity}</div>
+                  <div style={{ color: "#8b97a6", fontSize: 11 }}>
+                    {card.rarity}
+                    {!isCardImplementedInBattle(card.id) && (
+                      <span style={{ color: "#e8c870", marginLeft: 6 }}>※魔術はS5/V2対応</span>
+                    )}
+                  </div>
                 </div>
                 <strong style={{ color: "#e8c870", minWidth: 34, textAlign: "right" }}>x{entry.count}</strong>
                 <SmallButton label="－" title={`${card.name}を1枚減らす`} onClick={() => onRemove(entry.cardId)} />
@@ -345,6 +351,9 @@ function CollectionPane({
                 </div>
                 <div style={{ color: "#8b97a6", fontSize: 11 }}>
                   Cost {card.cost} / 所持 {collection[card.id] ?? 0}
+                  {!isCardImplementedInBattle(card.id) && (
+                    <span style={{ color: "#e8c870", marginLeft: 4 }}>※S5/V2</span>
+                  )}
                 </div>
               </div>
               <span

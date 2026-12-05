@@ -1,10 +1,11 @@
 import Phaser from "phaser";
+import { chooseNextAiAction } from "../ai/heuristicAi";
 import { ANIM_TIMING } from "../config/battleTuning";
 import { createInitialBattleState } from "../core/factory";
-import { createSeededShuffle } from "../core/rng";
-import { getLegalAttackCells } from "../core/rules.attack";
+import { createSeededRng, createSeededShuffle } from "../core/rng";
+import { canAttackHeadquarters, getLegalAttackCells } from "../core/rules.attack";
 import { getLegalMoveCells } from "../core/rules.move";
-import { getLegalSummonCells } from "../core/rules.summon";
+import { MAX_UNITS_PER_SIDE, getLegalSummonCells } from "../core/rules.summon";
 import { BattleState, BoardPosition, CardDefinition, Owner } from "../core/state";
 import { getWinner } from "../core/winloss";
 import { BattleController } from "../controller/BattleController";
@@ -57,11 +58,15 @@ export class BattleScene extends Phaser.Scene {
   private hud!: Hud;
   private bridge?: BattleBridge;
   private alive = false;
+  private rng: () => number = Math.random;
+  private shuffleFn?: <T>(arr: T[]) => T[];
 
   private selectedUnitId: string | null = null;
   private moveCells: BoardPosition[] = [];
   private attackCells: BoardPosition[] = [];
   private canAttackEnemyHq = false;
+  private mulliganSelected = new Set<number>();
+  private enemyFastForward = false;
 
   constructor() {
     super("Battle");
@@ -73,20 +78,31 @@ export class BattleScene extends Phaser.Scene {
     this.moveCells = [];
     this.attackCells = [];
     this.canAttackEnemyHq = false;
+    this.mulliganSelected.clear();
+    this.enemyFastForward = false;
 
     this.bridge = this.registry.get("battleBridge") as BattleBridge | undefined;
     const setup: BattleSetup | undefined =
       this.bridge?.getSetup() ?? (this.registry.get("battleSetup") as BattleSetup | undefined);
     const qaParams = getQaParams();
 
+    this.rng = qaParams.seed !== undefined ? createSeededRng(qaParams.seed) : Math.random;
+    this.shuffleFn = qaParams.seed !== undefined ? createSeededShuffle(qaParams.seed + 7) : undefined;
+
     this.cameras.main.setBackgroundColor("#0b0e14");
     const initialState = createInitialBattleState({
+      randomizeStartingTurn: !qaParams.qa,
       playerDeck: nonEmptyDeck(setup?.playerDeck),
       enemyDeck: nonEmptyDeck(setup?.enemyDeck),
-      shuffle: qaParams.seed !== undefined ? createSeededShuffle(qaParams.seed) : undefined,
+      shuffle: this.shuffleFn,
+      rng: this.rng,
     });
 
     this.controller = new BattleController(initialState);
+    if (qaParams.skipMulligan && initialState.currentTurn === "player") {
+      this.controller.applyMulligan("player", [], this.shuffleFn);
+    }
+
     this.animationQueue = new AnimationQueue((busy) => {
       if (!this.alive) {
         return;
@@ -96,20 +112,25 @@ export class BattleScene extends Phaser.Scene {
     });
 
     this.boardView = new BoardView(this, {
-      canInteract: () => this.canPlayerInteract(),
+      canInteract: () => this.canPlayerInteract() && !this.isMulliganActive(),
       onCellTap: (pos) => this.handleCellTap(pos),
       onUnitTap: (unitId, owner, pos) => this.handleUnitTap(unitId, owner, pos),
+      onAttackEnemyHq: () => this.handleAttackEnemyHq(),
     });
 
     this.cardZoomOverlay = new CardZoomOverlay(this, () => this.updateQaHook());
 
     this.handView = new HandView(this, {
       canInteract: () => this.canPlayerInteract(),
-      onTap: (handCard) => {
+      onTap: (_handCard, handIndex) => {
         if (!this.canPlayerInteract()) {
           return;
         }
-        this.cardZoomOverlay.show(handCard.definition);
+        if (this.isMulliganActive()) {
+          this.toggleMulliganCard(handIndex);
+          return;
+        }
+        this.cardZoomOverlay.show(_handCard.definition);
       },
       onDragStart: (handIndex) => this.handleDragStart(handIndex),
       onDragMove: () => {
@@ -122,10 +143,12 @@ export class BattleScene extends Phaser.Scene {
       canInteract: () => this.canPlayerInteract(),
       onEndTurn: () => this.handleEndTurn(),
       onAttackEnemyHq: () => this.handleAttackEnemyHq(),
+      onConfirmMulligan: () => this.confirmPlayerMulligan(),
     });
 
+    this.input.on("pointerdown", this.handleGlobalPointerDown, this);
     this.render();
-    this.loadCardArt(initialState);
+    this.loadCardArt(this.controller.getState());
 
     this.scale.on("resize", this.handleResize, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
@@ -136,6 +159,44 @@ export class BattleScene extends Phaser.Scene {
         this.render();
       }
     });
+
+    if (this.controller.getState().currentTurn === "enemy") {
+      this.runEnemyTurn();
+    }
+  }
+
+  private handleGlobalPointerDown(): void {
+    if (this.alive && this.controller.getState().currentTurn === "enemy") {
+      this.enemyFastForward = true;
+    }
+  }
+
+  private isMulliganActive(): boolean {
+    const state = this.controller.getState();
+    return (
+      state.currentTurn === "player" &&
+      state.turnNumber === 1 &&
+      !state.mulliganDone.player
+    );
+  }
+
+  private toggleMulliganCard(handIndex: number): void {
+    if (this.mulliganSelected.has(handIndex)) {
+      this.mulliganSelected.delete(handIndex);
+    } else {
+      this.mulliganSelected.add(handIndex);
+    }
+    this.render();
+  }
+
+  private confirmPlayerMulligan(): void {
+    if (!this.canPlayerInteract() || !this.isMulliganActive()) {
+      return;
+    }
+    const indices = [...this.mulliganSelected];
+    this.mulliganSelected.clear();
+    this.controller.applyMulligan("player", indices, this.shuffleFn);
+    this.render();
   }
 
   private canPlayerInteract(): boolean {
@@ -150,6 +211,7 @@ export class BattleScene extends Phaser.Scene {
 
   private cleanup(): void {
     this.alive = false;
+    this.input.off("pointerdown", this.handleGlobalPointerDown, this);
     this.scale.off("resize", this.handleResize, this);
     this.animationQueue?.cancel();
     this.boardView?.destroy();
@@ -180,6 +242,7 @@ export class BattleScene extends Phaser.Scene {
       state: this.controller.getState(),
       isBusy: this.animationQueue.isBusy,
       zoomOpen: this.cardZoomOverlay.getIsOpen(),
+      isMulligan: this.isMulliganActive(),
       boardLayout: this.boardView.getLayout(),
       cellCenter: (row: number, col: number) => this.boardView.cellCenter({ row, col }),
       handCards: this.handView.getCardBounds(),
@@ -207,14 +270,64 @@ export class BattleScene extends Phaser.Scene {
     this.load.start();
   }
 
+  private computeReadyUnitIds(state: BattleState): Set<string> {
+    const ready = new Set<string>();
+    if (state.currentTurn !== "player") {
+      return ready;
+    }
+    for (const unit of state.units) {
+      if (unit.owner !== "player") {
+        continue;
+      }
+      if (
+        getLegalMoveCells(state, unit.unitId).length > 0 ||
+        getLegalAttackCells(state, unit.unitId).length > 0 ||
+        canAttackHeadquarters(state, unit.unitId)
+      ) {
+        ready.add(unit.unitId);
+      }
+    }
+    return ready;
+  }
+
+  private hasRemainingPlayerActions(state: BattleState, readyUnitIds: Set<string>): boolean {
+    if (state.currentTurn !== "player") {
+      return false;
+    }
+    if (readyUnitIds.size > 0) {
+      return true;
+    }
+    const playerUnitCount = state.units.filter((u) => u.owner === "player").length;
+    const canSummon =
+      playerUnitCount < MAX_UNITS_PER_SIDE &&
+      getLegalSummonCells(state, "player").length > 0 &&
+      state.playerHand.some((c) => c.definition.manaCost <= state.playerMana);
+    return canSummon;
+  }
+
   private render(): void {
     if (!this.alive) {
       return;
     }
     const state = this.controller.getState();
-    this.boardView.render(state);
-    this.handView.render(state);
-    this.hud.render(state);
+    const isMulligan = this.isMulliganActive();
+    const readyUnitIds = this.computeReadyUnitIds(state);
+    const hasRemainingActions = this.hasRemainingPlayerActions(state, readyUnitIds);
+
+    this.boardView.render(state, {
+      readyUnitIds,
+      canAttackEnemyHq: this.canAttackEnemyHq,
+    });
+    this.handView.render(state, "player", {
+      isMulligan,
+      mulliganSelectedIndices: this.mulliganSelected,
+    });
+    this.hud.render(state, {
+      hasRemainingActions,
+      canAttackEnemyHq: this.canAttackEnemyHq,
+      isMulligan,
+      mulliganSelectedCount: this.mulliganSelected.size,
+    });
     this.updateQaHook();
   }
 
@@ -224,22 +337,23 @@ export class BattleScene extends Phaser.Scene {
     this.attackCells = [];
     this.canAttackEnemyHq = false;
     this.boardView.clearHighlights();
+    this.boardView.setEnemyHqTargetable(false);
     this.hud.setAttackEnemyHqAvailable(false);
   }
 
   private selectUnit(unitId: string, pos: BoardPosition): void {
     const state = this.controller.getState();
-    const unit = state.units.find((u) => u.unitId === unitId);
     this.selectedUnitId = unitId;
     this.moveCells = getLegalMoveCells(state, unitId);
     this.attackCells = getLegalAttackCells(state, unitId);
-    this.canAttackEnemyHq = !!unit && !unit.hasAttackedThisTurn;
+    this.canAttackEnemyHq = canAttackHeadquarters(state, unitId);
     this.boardView.showSelection(pos, this.moveCells, this.attackCells);
+    this.boardView.setEnemyHqTargetable(this.canAttackEnemyHq);
     this.hud.setAttackEnemyHqAvailable(this.canAttackEnemyHq);
   }
 
   private handleUnitTap(unitId: string, owner: Owner, pos: BoardPosition): void {
-    if (!this.canPlayerInteract()) {
+    if (!this.canPlayerInteract() || this.isMulliganActive()) {
       return;
     }
     const state = this.controller.getState();
@@ -258,7 +372,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private handleCellTap(pos: BoardPosition): void {
-    if (!this.canPlayerInteract()) {
+    if (!this.canPlayerInteract() || this.isMulliganActive()) {
       return;
     }
     if (this.selectedUnitId && this.moveCells.some((c) => samePosition(c, pos))) {
@@ -269,7 +383,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private handleAttackEnemyHq(): void {
-    if (!this.canPlayerInteract() || !this.selectedUnitId || !this.canAttackEnemyHq) {
+    if (!this.canPlayerInteract() || this.isMulliganActive() || !this.selectedUnitId || !this.canAttackEnemyHq) {
       return;
     }
     const attackerId = this.selectedUnitId;
@@ -329,7 +443,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private handleDragStart(_handIndex: number): void {
-    if (!this.canPlayerInteract()) {
+    if (!this.canPlayerInteract() || this.isMulliganActive()) {
       return;
     }
     this.clearSelection();
@@ -340,7 +454,7 @@ export class BattleScene extends Phaser.Scene {
 
   private handleDragEnd(card: CardView, handIndex: number, x: number, y: number): void {
     this.boardView.clearHighlights();
-    if (!this.canPlayerInteract()) {
+    if (!this.canPlayerInteract() || this.isMulliganActive()) {
       card.returnToOrigin();
       return;
     }
@@ -371,7 +485,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private handleEndTurn(): void {
-    if (!this.canPlayerInteract()) {
+    if (!this.canPlayerInteract() || this.isMulliganActive()) {
       return;
     }
     this.clearSelection();
@@ -387,32 +501,114 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private runEnemyTurn(): void {
+    this.enemyFastForward = false;
+    const turnStartedAt = performance.now();
+
     void this.animationQueue.enqueue(async () => {
-      await this.delay(ANIM_TIMING.aiStepDelayMs);
-      if (!this.alive) {
-        return;
+      // Auto-resolve enemy mulligan on its first turn (replace high-cost cards >= 4).
+      const initState = this.controller.getState();
+      if (!initState.mulliganDone.enemy && initState.turnNumber <= 2) {
+        const replaceIndices = initState.enemyHand
+          .map((c, i) => (c.definition.manaCost >= 4 ? i : -1))
+          .filter((i) => i >= 0);
+        this.controller.applyMulligan("enemy", replaceIndices, this.shuffleFn);
       }
-      const state = this.controller.getState();
-      const attacker = state.units.find((u) => u.owner === "enemy" && !u.hasAttackedThisTurn);
-      if (attacker) {
-        const result = this.controller.tryAttackHeadquarters("enemy", attacker.unitId);
-        if (result.ok) {
-          await this.boardView.animateHqAttackAsync(attacker.unitId, "player", attacker.definition.attack);
-        }
+
+      const maxSteps = 20;
+      for (let step = 0; step < maxSteps; step += 1) {
         if (!this.alive) {
           return;
         }
-        this.render();
-        if (this.checkGameOver()) {
+        const elapsed = performance.now() - turnStartedAt;
+        const stepDelay = this.enemyFastForward || elapsed > ANIM_TIMING.aiMaxTurnMs
+          ? 30
+          : ANIM_TIMING.aiStepDelayMs;
+        await this.delay(stepDelay);
+        if (!this.alive) {
           return;
         }
+
+        const state = this.controller.getState();
+        if (state.currentTurn !== "enemy") {
+          break;
+        }
+
+        const action = chooseNextAiAction(state, "enemy", this.rng);
+        if (action.type === "endTurn") {
+          this.controller.endTurn("enemy");
+          this.render();
+          this.checkGameOver();
+          return;
+        }
+
+        if (action.type === "summon") {
+          const res = this.controller.trySummon("enemy", action.handIndex, action.target);
+          if (!res.ok) {
+            break;
+          }
+          this.render();
+          const summonAction = res.actions.find((a) => a.type === "summon");
+          if (summonAction?.unitId && !this.enemyFastForward) {
+            await this.boardView.playSpawnPopAsync(summonAction.unitId);
+          }
+        } else if (action.type === "move") {
+          const unit = state.units.find((u) => u.unitId === action.unitId);
+          if (!unit) {
+            break;
+          }
+          const res = this.controller.tryMove("enemy", action.unitId, action.target);
+          if (!res.ok) {
+            break;
+          }
+          if (!this.enemyFastForward) {
+            await this.boardView.animateMoveAsync(action.unitId, unit.position, action.target);
+          }
+          if (this.alive) {
+            this.render();
+          }
+        } else if (action.type === "attack") {
+          const res = this.controller.tryAttack("enemy", action.attackerId, action.targetId);
+          if (!res.ok) {
+            break;
+          }
+          if (!this.enemyFastForward) {
+            await this.boardView.animateAttackAsync(action.attackerId, action.targetId, res.actions);
+          }
+          if (!this.alive) {
+            return;
+          }
+          this.render();
+          if (this.checkGameOver()) {
+            return;
+          }
+        } else if (action.type === "attackHq") {
+          const unit = state.units.find((u) => u.unitId === action.attackerId);
+          const res = this.controller.tryAttackHeadquarters("enemy", action.attackerId);
+          if (!res.ok) {
+            break;
+          }
+          if (!this.enemyFastForward) {
+            await this.boardView.animateHqAttackAsync(
+              action.attackerId,
+              "player",
+              unit?.definition.attack ?? 1,
+            );
+          }
+          if (!this.alive) {
+            return;
+          }
+          this.render();
+          if (this.checkGameOver()) {
+            return;
+          }
+        }
       }
-      this.controller.endTurn("enemy");
-      if (!this.alive) {
-        return;
+
+      if (this.alive && this.controller.getState().currentTurn === "enemy") {
+        this.controller.endTurn("enemy");
+        this.render();
+        this.checkGameOver();
       }
-      this.render();
-      this.checkGameOver();
     });
   }
 

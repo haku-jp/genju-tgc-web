@@ -1,21 +1,20 @@
-// Attack rules.
-//
-// Divergence from Unity Core (intentional, follows the world design §14 and the
-// approved plan): unit-vs-unit combat is MUTUAL — both attacker and defender
-// deal their attack to each other simultaneously.
-//
-// Divergence from world design §10/§14 (decided 2026-06-20, Hearthstone-style):
-// the enemy headquarters/hero has no board cell. A unit may attack it directly
-// regardless of position — no range check, no defender-on-cell check.
+// Attack rules:
+// - Units with ATK <= 0 cannot attack (units or HQ).
+// - Ranged/line attacks only receive counter-damage if the defender's own
+//   attackProfile can reach the attacker's cell.
+// - HQ attack legality is governed by state.rules.hqRule (single source of truth).
 
 import {
   AttackProfile,
+  BOARD_ROWS,
   BattleState,
   BoardPosition,
   DirSet,
+  Owner,
   Unit,
   cloneState,
   isInsideBoard,
+  opponentOf,
   position,
   positionsEqual,
   unitAt,
@@ -66,53 +65,38 @@ function addUnique(cells: BoardPosition[], target: BoardPosition): void {
   }
 }
 
-function adjacentAttackCells(
+function profileTargetsFrom(
   state: BattleState,
-  attacker: Unit,
+  origin: BoardPosition,
   profile: AttackProfile,
 ): BoardPosition[] {
   const cells: BoardPosition[] = [];
-  for (const delta of directions("all8")) {
-    for (let step = 1; step <= profile.range; step++) {
-      const target = position(
-        attacker.position.row + delta.row * step,
-        attacker.position.col + delta.col * step,
-      );
-      if (!isInsideBoard(target)) {
-        break;
-      }
-      const occupant = unitAt(state, target);
-      if (occupant && occupant.owner !== attacker.owner) {
+  if (profile.range <= 0) {
+    return cells;
+  }
+
+  if (profile.pattern === "adjacent") {
+    for (const delta of directions("all8")) {
+      for (let step = 1; step <= profile.range; step++) {
+        const target = position(origin.row + delta.row * step, origin.col + delta.col * step);
+        if (!isInsideBoard(target)) {
+          break;
+        }
         addUnique(cells, target);
       }
     }
+    return cells;
   }
-  return cells;
-}
 
-function lineAttackCells(
-  state: BattleState,
-  attacker: Unit,
-  profile: AttackProfile,
-): BoardPosition[] {
-  const cells: BoardPosition[] = [];
   for (const delta of directions(profile.dirs)) {
     for (let step = 1; step <= profile.range; step++) {
-      const target = position(
-        attacker.position.row + delta.row * step,
-        attacker.position.col + delta.col * step,
-      );
+      const target = position(origin.row + delta.row * step, origin.col + delta.col * step);
       if (!isInsideBoard(target)) {
         break;
       }
+      addUnique(cells, target);
       const occupant = unitAt(state, target);
-      if (!occupant) {
-        continue;
-      }
-      if (occupant.owner !== attacker.owner) {
-        addUnique(cells, target);
-      }
-      if (profile.lineOfSight) {
+      if (occupant && profile.lineOfSight) {
         break;
       }
     }
@@ -120,23 +104,84 @@ function lineAttackCells(
   return cells;
 }
 
-/** Cells the unit may attack this turn: enemy units in profile. The enemy HQ is
- * always attackable (off-board) and is not represented as a cell. */
 export function getLegalAttackCells(state: BattleState, unitId: string): BoardPosition[] {
   const attacker = findUnit(state, unitId);
-  if (!attacker || attacker.owner !== state.currentTurn || attacker.hasAttackedThisTurn) {
+  if (
+    !attacker ||
+    attacker.owner !== state.currentTurn ||
+    attacker.hasAttackedThisTurn ||
+    attacker.summonedThisTurn ||
+    attacker.definition.attack <= 0
+  ) {
     return [];
   }
 
   const profile = attacker.definition.attackProfile;
-  if (profile.range <= 0) {
-    return [];
+  return profileTargetsFrom(state, attacker.position, profile).filter((cell) => {
+    const occupant = unitAt(state, cell);
+    return occupant !== undefined && occupant.owner !== attacker.owner;
+  });
+}
+
+function canCounterAttack(state: BattleState, defender: Unit, attackerPos: BoardPosition): boolean {
+  if (defender.definition.attack <= 0) {
+    return false;
+  }
+  const reachable = profileTargetsFrom(state, defender.position, defender.definition.attackProfile);
+  return reachable.some((cell) => positionsEqual(cell, attackerPos));
+}
+
+export function enemyHqCells(attackerOwner: Owner): BoardPosition[] {
+  const hqRow = attackerOwner === "player" ? 0 : BOARD_ROWS - 1;
+  return [position(hqRow, 2), position(hqRow, 3)];
+}
+
+export function canAttackHeadquarters(state: BattleState, unitId: string): boolean {
+  const attacker = findUnit(state, unitId);
+  if (
+    !attacker ||
+    attacker.owner !== state.currentTurn ||
+    attacker.hasAttackedThisTurn ||
+    attacker.summonedThisTurn ||
+    attacker.definition.attack <= 0
+  ) {
+    return false;
   }
 
-  if (profile.pattern === "adjacent") {
-    return adjacentAttackCells(state, attacker, profile);
+  const hqRule = state.rules.hqRule;
+  const enemyOwner = opponentOf(attacker.owner);
+  const pos = attacker.position;
+
+  switch (hqRule) {
+    case "frontline-backrow": {
+      const targetRow = attacker.owner === "player" ? 0 : BOARD_ROWS - 1;
+      return pos.row === targetRow;
+    }
+    case "frontline-enemyzone": {
+      return attacker.owner === "player" ? pos.row <= 1 : pos.row >= BOARD_ROWS - 2;
+    }
+    case "hq-cells": {
+      const hqCells = enemyHqCells(attacker.owner);
+      const reachable = profileTargetsFrom(state, pos, attacker.definition.attackProfile);
+      return hqCells.some((cell) => {
+        const standingOnHq = positionsEqual(pos, cell);
+        const inRange = reachable.some((r) => positionsEqual(r, cell));
+        if (!standingOnHq && !inRange) {
+          return false;
+        }
+        const occupant = unitAt(state, cell);
+        return !occupant || occupant.owner === attacker.owner;
+      });
+    }
+    case "hs-guard": {
+      const guardRowMin = enemyOwner === "enemy" ? 0 : BOARD_ROWS - 2;
+      const guardRowMax = enemyOwner === "enemy" ? 1 : BOARD_ROWS - 1;
+      const hasDefenderInZone = state.units.some(
+        (u) => u.owner === enemyOwner && u.position.row >= guardRowMin && u.position.row <= guardRowMax,
+      );
+      return !hasDefenderInZone;
+    }
   }
-  return lineAttackCells(state, attacker, profile);
 }
 
 export function tryAttack(
@@ -158,15 +203,21 @@ export function tryAttack(
   if (target.owner === attacker.owner) {
     return fail(state, "Cannot attack a friendly unit.");
   }
-  if (attacker.hasAttackedThisTurn) {
-    return fail(state, "Unit has already attacked this turn.");
+  if (attacker.hasAttackedThisTurn || attacker.summonedThisTurn) {
+    return fail(state, "Unit cannot attack this turn.");
+  }
+  if (attacker.definition.attack <= 0) {
+    return fail(state, "Units with 0 attack cannot attack.");
   }
   if (!getLegalAttackCells(state, attackerId).some((cell) => positionsEqual(cell, target.position))) {
     return fail(state, "Target is outside attack profile.");
   }
 
+  const counterDamage = canCounterAttack(state, target, attacker.position)
+    ? target.definition.attack
+    : 0;
   const targetRemaining = target.currentLife - attacker.definition.attack;
-  const attackerRemaining = attacker.currentLife - target.definition.attack;
+  const attackerRemaining = attacker.currentLife - counterDamage;
 
   const next = cloneState(state);
   next.units = state.units
@@ -184,8 +235,10 @@ export function tryAttack(
   const actions: BattleAction[] = [
     { type: "attack", unitId: attackerId, targetId, from: attacker.position, to: target.position },
     { type: "damage", unitId: targetId, amount: attacker.definition.attack, to: target.position },
-    { type: "damage", unitId: attackerId, amount: target.definition.attack, to: attacker.position },
   ];
+  if (counterDamage > 0) {
+    actions.push({ type: "damage", unitId: attackerId, amount: counterDamage, to: attacker.position });
+  }
   if (targetRemaining <= 0) {
     actions.push({ type: "death", unitId: targetId, to: target.position });
   }
@@ -204,8 +257,14 @@ export function tryAttackHeadquarters(state: BattleState, attackerId: string): C
   if (attacker.owner !== state.currentTurn) {
     return fail(state, "Attacker does not belong to the current turn owner.");
   }
-  if (attacker.hasAttackedThisTurn) {
-    return fail(state, "Unit has already attacked this turn.");
+  if (attacker.hasAttackedThisTurn || attacker.summonedThisTurn) {
+    return fail(state, "Unit cannot attack this turn.");
+  }
+  if (attacker.definition.attack <= 0) {
+    return fail(state, "Units with 0 attack cannot attack.");
+  }
+  if (!canAttackHeadquarters(state, attackerId)) {
+    return fail(state, "Unit cannot attack the enemy headquarters under current board conditions.");
   }
 
   const next = cloneState(state);

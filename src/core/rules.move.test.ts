@@ -226,4 +226,19 @@ describe("tryMove", () => {
     expect(tryMove(s, "u", position(4, 4)).ok).toBe(true);
     expect(tryMove(s, "u", position(4, 3)).ok).toBe(false);
   });
+
+  it("forbids moving after attacking this turn", () => {
+    const s = state({
+      units: [
+        unit({
+          unitId: "u",
+          owner: "player",
+          position: position(3, 3),
+          hasAttackedThisTurn: true,
+        }),
+      ],
+    });
+    expect(getLegalMoveCells(s, "u")).toEqual([]);
+    expect(tryMove(s, "u", position(3, 4)).ok).toBe(false);
+  });
 });

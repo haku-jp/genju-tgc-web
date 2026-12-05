@@ -7,6 +7,7 @@ import { CommandResult, fail } from "../core/result";
 import { trySummon } from "../core/rules.summon";
 import { tryMove } from "../core/rules.move";
 import { tryAttack, tryAttackHeadquarters } from "../core/rules.attack";
+import { applyMulligan } from "../core/rules.mulligan";
 import { endTurn } from "../core/rules.turn";
 
 export class BattleController {
@@ -65,6 +66,14 @@ export class BattleController {
 
   tryAttackHeadquarters(actor: Owner, attackerId: string): CommandResult {
     return this.apply(actor, () => tryAttackHeadquarters(this.state, attackerId));
+  }
+
+  applyMulligan(
+    actor: Owner,
+    replaceIndices: readonly number[],
+    shuffle?: <T>(arr: T[]) => T[],
+  ): CommandResult {
+    return this.apply(actor, () => applyMulligan(this.state, actor, replaceIndices, shuffle));
   }
 
   endTurn(actor: Owner): CommandResult {
